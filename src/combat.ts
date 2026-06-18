@@ -1,4 +1,4 @@
-import { Card, CardType, EffectType } from './cards/types';
+import { Card, CardType, EffectType, TargetType } from './cards/types';
 import { applyDamage } from './cards/effects';
 import { EnemyState } from './enemies/types';
 import { CombatPhase, CombatState, drawCards, shuffle } from './state';
@@ -38,6 +38,13 @@ export function playCard(
   if (!card) return { ok: false, reason: 'no card at index' };
   if (state.phase !== CombatPhase.PlayerTurn) return { ok: false, reason: 'not player turn' };
   if (state.shutter < card.cost) return { ok: false, reason: 'not enough shutter' };
+
+  // 目标校验在花快门之前:无效目标(越界/已死)不应静默扣费并让牌进弃牌堆。
+  const needsTarget = card.effects.some(e => e.type === EffectType.Damage) && card.targetType === TargetType.Enemy;
+  if (needsTarget) {
+    const enemy = state.enemies[targetEnemyIndex];
+    if (!enemy || enemy.hp <= 0) return { ok: false, reason: 'invalid target' };
+  }
 
   state.shutter -= card.cost;
 

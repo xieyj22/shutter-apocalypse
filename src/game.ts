@@ -4,9 +4,6 @@ import { starterDeck } from './cards/pool';
 import { makeTarget } from './enemies/types';
 import { render, hitTestHand, endTurnButton } from './render';
 
-let state = startCombat(starterDeck(), [makeTarget()]);
-let hoverIndex = -1;
-
 function toCanvasCoords(canvas: HTMLCanvasElement, clientX: number, clientY: number): [number, number] {
   const rect = canvas.getBoundingClientRect();
   const mx = (clientX - rect.left) * (canvas.width / rect.width);
@@ -15,6 +12,12 @@ function toCanvasCoords(canvas: HTMLCanvasElement, clientX: number, clientY: num
 }
 
 export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
+  // 战斗状态生命周期绑定到 startGame 调用,而非模块加载。
+  // 后续「重新开始 / 切换战斗」在同一闭包内重新赋值 state 即可,
+  // listener 只绑一次,不会叠加多套。
+  let state = startCombat(starterDeck(), [makeTarget()]);
+  let hoverIndex = -1;
+
   canvas.addEventListener('click', (ev) => {
     if (state.phase !== CombatPhase.PlayerTurn) return;
     const [mx, my] = toCanvasCoords(canvas, ev.clientX, ev.clientY);
@@ -35,7 +38,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
 
   let last = performance.now();
   function frame(now: number): void {
-    const dt = (now - last) / 1000; // delta time 占位,Plan 5 接入动画
+    const dt = (now - last) / 1000; // delta time 占位,P2 接入动画
     last = now;
     void dt;
     render(ctx, canvas, state, hoverIndex);

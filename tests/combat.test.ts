@@ -88,6 +88,26 @@ describe('playCard', () => {
     // 抽 2,弃 1(此牌)→ 净 +1
     expect(s.hand.length).toBe(handBefore + 1);
   });
+
+  it('攻击牌目标越界时不扣快门、牌不进弃牌堆', () => {
+    const s = startCombat(uniformDeck(strikeCard), [makeTarget()]);
+    const idx = s.hand.findIndex(c => c.type === CardType.Attack);
+    const shutterBefore = s.shutter;
+    const handBefore = s.hand.length;
+    const r = playCard(s, idx, 99);
+    expect(r.ok).toBe(false);
+    expect(s.shutter).toBe(shutterBefore);
+    expect(s.hand.length).toBe(handBefore);
+  });
+
+  it('攻击牌目标敌人已死时不扣快门', () => {
+    const s = startCombat(uniformDeck(strikeCard), [makeTarget()]);
+    s.enemies[0].hp = 0;
+    const idx = s.hand.findIndex(c => c.type === CardType.Attack);
+    const r = playCard(s, idx, 0);
+    expect(r.ok).toBe(false);
+    expect(s.shutter).toBe(3);
+  });
 });
 
 describe('endTurn', () => {
