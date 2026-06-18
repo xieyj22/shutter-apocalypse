@@ -1,10 +1,13 @@
 import { CombatState, CombatPhase } from './state';
 import { Card, CardType } from './cards/types';
+import { Intent, IntentType } from './enemies/intent';
 
 export const CARD_W = 120;
 export const CARD_H = 170;
-
 const HAND_GAP = 20;
+const ENEMY_W = 120;
+const ENEMY_H = 120;
+const ENEMY_GAP = 240;
 
 export interface Layout {
   handBaseY: number;
@@ -16,6 +19,26 @@ export function layout(canvas: HTMLCanvasElement): Layout {
     handBaseY: canvas.height - CARD_H - 12,
     handStartX: (n: number) => (canvas.width - (n * CARD_W + (n - 1) * HAND_GAP)) / 2,
   };
+}
+
+/** 多敌人居中排列的位置(每个敌人中心点)。 */
+export function enemyPositions(canvas: HTMLCanvasElement, n: number): { x: number; y: number }[] {
+  const totalW = (n - 1) * ENEMY_GAP;
+  const startX = canvas.width / 2 - totalW / 2;
+  const y = 230;
+  return Array.from({ length: n }, (_, i) => ({ x: startX + i * ENEMY_GAP, y }));
+}
+
+/** 返回鼠标所在的敌人 index(含已死),否则 -1。 */
+export function hitTestEnemy(state: CombatState, canvas: HTMLCanvasElement, mx: number, my: number): number {
+  const pos = enemyPositions(canvas, state.enemies.length);
+  for (let i = 0; i < state.enemies.length; i++) {
+    const { x, y } = pos[i];
+    if (mx >= x - ENEMY_W / 2 && mx <= x + ENEMY_W / 2 && my >= y - ENEMY_H / 2 && my <= y + ENEMY_H / 2) {
+      return i;
+    }
+  }
+  return -1;
 }
 
 /** 返回鼠标所在手牌 index,否则 -1。 */
@@ -41,38 +64,87 @@ export function render(
   canvas: HTMLCanvasElement,
   state: CombatState,
   hoverIndex: number,
+  selectedEnemy: number,
 ): void {
-  ctx.fillStyle = '#0e0e12';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  drawEnemies(ctx, state);
+  drawBackground(ctx, canvas);
+  drawEnemies(ctx, canvas, state, selectedEnemy);
   drawHud(ctx, canvas, state);
   drawEndTurnButton(ctx, canvas, state);
   drawHand(ctx, canvas, state, hoverIndex);
   drawPhaseBanner(ctx, canvas, state);
 }
 
-function drawEnemies(ctx: CanvasRenderingContext2D, state: CombatState): void {
+function drawBackground(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
+  const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  g.addColorStop(0, '#17171f');
+  g.addColorStop(1, '#08080c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+function drawEnemies(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, state: CombatState, selectedEnemy: number): void {
+  const pos = enemyPositions(canvas, state.enemies.length);
   ctx.textAlign = 'center';
   state.enemies.forEach((e, i) => {
-    const x = 420 + i * 220;
-    const y = 240;
-    ctx.fillStyle = '#3a2a2a';
-    ctx.fillRect(x - 60, y - 60, 120, 120);
-    ctx.strokeStyle = '#7a4a4a';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x - 60, y - 60, 120, 120);
-    ctx.fillStyle = '#e88';
+    const { x, y } = pos[i];
+    const dead = e.hp <= 0;
+    const selected = selectedEnemy === i && !dead;
+
+    if (selected) {
+      ctx.fillStyle = 'rgba(120,170,255,0.16)';
+      ctx.fillRect(x - ENEMY_W / 2 - 8, y - ENEMY_H / 2 - 8, ENEMY_W + 16, ENEMY_H + 16);
+    }
+    ctx.fillStyle = dead ? '#1a1a1a' : '#3a2a2a';
+    ctx.fillRect(x - ENEMY_W / 2, y - ENEMY_H / 2, ENEMY_W, ENEMY_H);
+    ctx.strokeStyle = dead ? '#3a3a3a' : (selected ? '#8af' : '#7a4a4a');
+    ctx.lineWidth = selected ? 3 : 2;
+    ctx.strokeRect(x - ENEMY_W / 2, y - ENEMY_H / 2, ENEMY_W, ENEMY_H);
+
+    ctx.fillStyle = dead ? '#666' : '#e88';
     ctx.font = '20px monospace';
-    ctx.fillText(e.name, x, y - 78);
+    ctx.fillText(e.name, x, y - ENEMY_H / 2 - 28);
+
+    if (!dead) drawIntent(ctx, e.intent, x, y - ENEMY_H / 2 - 60);
+
+    // HP 条
+    const hpRatio = Math.max(0, e.hp) / e.maxHp;
+    ctx.fillStyle = '#400';
+    ctx.fillRect(x - ENEMY_W / 2, y + ENEMY_H / 2 + 8, ENEMY_W, 10);
+    ctx.fillStyle = dead ? '#333' : '#e44';
+    ctx.fillRect(x - ENEMY_W / 2, y + ENEMY_H / 2 + 8, ENEMY_W * hpRatio, 10);
     ctx.fillStyle = '#fff';
-    ctx.font = '18px monospace';
-    ctx.fillText(`HP ${Math.max(0, e.hp)}/${e.maxHp}`, x, y + 92);
+    ctx.font = '14px monospace';
+    ctx.fillText(`${Math.max(0, e.hp)}/${e.maxHp}`, x, y + ENEMY_H / 2 + 32);
+
     if (e.block > 0) {
       ctx.fillStyle = '#5af';
-      ctx.fillText(`🛡${e.block}`, x + 78, y - 50);
+      ctx.fillText(`🛡${e.block}`, x + ENEMY_W / 2 - 24, y - ENEMY_H / 2 + 16);
+    }
+    if (e.charge > 0) {
+      ctx.fillStyle = '#fc4';
+      ctx.fillText(`⚡${e.charge}`, x - ENEMY_W / 2 + 24, y - ENEMY_H / 2 + 16);
     }
   });
+  ctx.textAlign = 'left';
+}
+
+function drawIntent(ctx: CanvasRenderingContext2D, intent: Intent, x: number, y: number): void {
+  let icon = '·', color = '#ccc', label = '';
+  switch (intent.type) {
+    case IntentType.Attack: icon = '⚔'; color = '#ff6b6b'; label = String(intent.amount); break;
+    case IntentType.Defend: icon = '🛡'; color = '#6bb6ff'; label = String(intent.amount); break;
+    case IntentType.Charge: icon = '⚡'; color = '#ffd24a'; label = String(intent.amount); break;
+    case IntentType.Sleep: icon = '💤'; color = '#999'; break;
+  }
+  ctx.textAlign = 'center';
+  ctx.fillStyle = color;
+  ctx.font = '26px "Segoe UI Emoji", "Apple Color Emoji", monospace';
+  ctx.fillText(icon, x, y);
+  if (label) {
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText(label, x, y + 20);
+  }
   ctx.textAlign = 'left';
 }
 
@@ -82,9 +154,10 @@ function drawHud(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, state
   ctx.fillText(`HP ${state.playerHp}/${state.playerMaxHp}`, 32, canvas.height - 78);
   ctx.fillText(`快门 ${state.shutter}/${state.maxShutter}`, 32, canvas.height - 48);
   ctx.fillText(`回合 ${state.turn}`, 220, canvas.height - 48);
+  ctx.fillText(`抽 ${state.drawPile.length} / 弃 ${state.discardPile.length}`, 220, canvas.height - 78);
   if (state.playerBlock > 0) {
     ctx.fillStyle = '#5af';
-    ctx.fillText(`🛡${state.playerBlock}`, 220, canvas.height - 78);
+    ctx.fillText(`🛡${state.playerBlock}`, 400, canvas.height - 78);
   }
 }
 
