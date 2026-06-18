@@ -1,0 +1,45 @@
+import { Card } from './cards/types';
+import { EnemyState } from './enemies/types';
+
+export enum CombatPhase {
+  PlayerTurn = 'player_turn',
+  EnemyTurn = 'enemy_turn',
+  Victory = 'victory',
+  Defeat = 'defeat',
+}
+
+export interface CombatState {
+  turn: number;
+  playerHp: number;
+  playerMaxHp: number;
+  playerBlock: number;
+  shutter: number;
+  maxShutter: number;
+  drawPile: Card[];
+  hand: Card[];
+  discardPile: Card[];
+  enemies: EnemyState[];
+  phase: CombatPhase;
+}
+
+/** Fisher-Yates 原地洗牌。 */
+export function shuffle<T>(arr: T[]): void {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+}
+
+/** 从抽牌堆抽 n 张到手牌;抽牌堆空时把弃牌堆洗回。 */
+export function drawCards(state: CombatState, n: number): void {
+  for (let i = 0; i < n; i++) {
+    if (state.drawPile.length === 0) {
+      if (state.discardPile.length === 0) break;
+      shuffle(state.discardPile);
+      state.drawPile.push(...state.discardPile);
+      state.discardPile = [];
+    }
+    const card = state.drawPile.pop();
+    if (card) state.hand.push(card);
+  }
+}
