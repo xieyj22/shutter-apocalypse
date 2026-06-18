@@ -17,7 +17,7 @@ export function createFx(): FxState {
 }
 
 export function spawnFloat(fx: FxState, x: number, y: number, text: string, color: string, size = 24): void {
-  fx.floats.push({ x, y, text, color, life: 0.9, maxLife: 0.9, vy: -62, size });
+  fx.floats.push({ x, y, text, color, life: 1.2, maxLife: 1.2, vy: -58, size });
 }
 
 export function spawnShake(fx: FxState, amount: number): void {
@@ -35,8 +35,8 @@ export function updateFx(fx: FxState, dt: number): void {
     f.y += f.vy * dt;
   }
   fx.floats = fx.floats.filter(f => f.life > 0);
-  fx.shake = Math.max(0, fx.shake - dt * 50);
-  fx.flash = Math.max(0, fx.flash - dt * 2.5);
+  fx.shake = Math.max(0, fx.shake - dt * 32);
+  fx.flash = Math.max(0, fx.flash - dt * 1.6);
 }
 
 export function drawFx(ctx: CanvasRenderingContext2D, fx: FxState, canvas: HTMLCanvasElement): void {
