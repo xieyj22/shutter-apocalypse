@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { startCombat, playCard, endTurn } from '../src/combat';
 import { starterDeck } from '../src/cards/pool';
 import { makeTarget } from '../src/enemies/types';
+import type { EnemyState } from '../src/enemies/types';
+import { IntentType } from '../src/enemies/intent';
 import { Card, CardType, EffectType, Rarity, TargetType } from '../src/cards/types';
 import { CombatPhase } from '../src/state';
 
@@ -129,5 +131,70 @@ describe('胜负判定', () => {
     const idx = s.hand.findIndex(c => c.type === CardType.Attack);
     playCard(s, idx, 0); // strike 6 伤害
     expect(s.phase).toBe(CombatPhase.Victory);
+  });
+});
+
+function attackEnemy(dmg: number): EnemyState {
+  return {
+    id: 'attacker', name: '攻击者',
+    hp: 30, maxHp: 30, block: 0, charge: 0,
+    behavior: { intents: [{ type: IntentType.Attack, amount: dmg }] },
+    intent: { type: IntentType.Attack, amount: dmg },
+  };
+}
+
+describe('敌人回合', () => {
+  it('敌人按攻击意图对玩家造成伤害', () => {
+    const s = startCombat(starterDeck(), [attackEnemy(8)]);
+    const hpBefore = s.playerHp;
+    endTurn(s);
+    expect(s.playerHp).toBe(hpBefore - 8);
+  });
+
+  it('玩家护盾先吸收敌人伤害(护盾在新回合开始才清)', () => {
+    const s = startCombat(starterDeck(), [attackEnemy(8)]);
+    s.playerBlock = 5;
+    endTurn(s);
+    // 8 伤:5 被盾吸收,3 扣血
+    expect(s.playerHp).toBe(50 - 3);
+  });
+
+  it('玩家血量归零 → 失败', () => {
+    const s = startCombat(starterDeck(), [attackEnemy(99)]);
+    endTurn(s);
+    expect(s.playerHp).toBeLessThanOrEqual(0);
+    expect(s.phase).toBe(CombatPhase.Defeat);
+  });
+
+  it('Defend 意图给敌人加护盾', () => {
+    const enemy: EnemyState = {
+      id: 'e', name: '盾兵', hp: 30, maxHp: 30, block: 0, charge: 0,
+      behavior: { intents: [{ type: IntentType.Defend, amount: 6 }] },
+      intent: { type: IntentType.Defend, amount: 6 },
+    };
+    const s = startCombat(starterDeck(), [enemy]);
+    endTurn(s);
+    expect(s.enemies[0].block).toBe(6);
+  });
+
+  it('Charge 蓄力后在下次 Attack 释放', () => {
+    const enemy: EnemyState = {
+      id: 'e', name: '蓄力者', hp: 30, maxHp: 30, block: 0, charge: 0,
+      behavior: {
+        intents: [
+          { type: IntentType.Charge, amount: 3 },
+          { type: IntentType.Attack, amount: 4 },
+        ],
+      },
+      intent: { type: IntentType.Charge, amount: 3 },
+    };
+    const s = startCombat(starterDeck(), [enemy]);
+    endTurn(s); // 回合1:蓄力 +3,无伤害,意图翻为 Attack
+    expect(s.playerHp).toBe(50);
+    expect(s.enemies[0].charge).toBe(3);
+    expect(s.enemies[0].intent.type).toBe(IntentType.Attack);
+    endTurn(s); // 回合2:Attack 4+3=7
+    expect(s.playerHp).toBe(50 - 7);
+    expect(s.enemies[0].charge).toBe(0);
   });
 });

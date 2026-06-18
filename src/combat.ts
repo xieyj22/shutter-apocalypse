@@ -1,6 +1,7 @@
 import { Card, CardType, EffectType, TargetType } from './cards/types';
 import { applyDamage } from './cards/effects';
 import { EnemyState } from './enemies/types';
+import { IntentType, intentForTurn } from './enemies/intent';
 import { CombatPhase, CombatState, drawCards, shuffle } from './state';
 
 export interface PlayResult {
@@ -80,22 +81,63 @@ export function playCard(
   return { ok: true };
 }
 
-/** 结束玩家回合:弃手牌、清护盾、敌人回合占位(Plan 2)、新回合抽 5。 */
+/** 结束玩家回合 → 敌人回合 → 新玩家回合。护盾在「新玩家回合开始」时清(才能挡敌人攻击)。 */
 export function endTurn(state: CombatState): void {
+  // 1. 玩家弃手牌(retain 除外)。护盾暂不清——要挡接下来的敌人攻击。
   const retain: Card[] = [];
   for (const card of state.hand) {
     if (card.retain) retain.push(card);
     else state.discardPile.push(card);
   }
   state.hand = retain;
+
+  // 2. 敌人回合:先清敌人上回合护盾,再按当前意图行动(此时玩家护盾仍有效)
+  state.phase = CombatPhase.EnemyTurn;
+  for (const enemy of state.enemies) enemy.block = 0;
+  for (const enemy of state.enemies) {
+    if (enemy.hp > 0) executeIntent(state, enemy);
+  }
+
+  // 3. 玩家阵亡 → 失败,不再开新回合(敌人回合只会产生 Defeat,不会 Victory)
+  if (state.playerHp <= 0) {
+    state.phase = CombatPhase.Defeat;
+    return;
+  }
+
+  // 4. 翻新敌人意图为下回合将执行的动作
+  for (const enemy of state.enemies) {
+    if (enemy.hp > 0) enemy.intent = intentForTurn(enemy.behavior, state.turn);
+  }
+
+  // 5. 新玩家回合:清护盾、回合 +1、快门重置、抽 5
+  state.phase = CombatPhase.PlayerTurn;
   state.playerBlock = 0;
-
-  // TODO(Plan 2): 敌人按意图行动;靶子不攻击。
-
   state.turn += 1;
   state.shutter = state.maxShutter;
   drawCards(state, 5);
-  updatePhase(state);
+}
+
+/** 执行敌人当前意图,作用于战斗状态(玩家受击 / 敌人自身增益)。 */
+function executeIntent(state: CombatState, enemy: EnemyState): void {
+  const { type, amount } = enemy.intent;
+  switch (type) {
+    case IntentType.Attack: {
+      const damage = amount + enemy.charge;
+      enemy.charge = 0;
+      const absorbed = Math.min(state.playerBlock, damage);
+      state.playerBlock -= absorbed;
+      state.playerHp -= damage - absorbed;
+      break;
+    }
+    case IntentType.Defend:
+      enemy.block += amount;
+      break;
+    case IntentType.Charge:
+      enemy.charge += amount;
+      break;
+    case IntentType.Sleep:
+      break;
+  }
 }
 
 function updatePhase(state: CombatState): void {
