@@ -103,20 +103,16 @@ export function generateMap(rng: () => number = Math.random): MapGraph {
       oldToNew.set(oldId, newId);
     }
   }
-  // 重建 edges
+  // 重建 edges:直接遍历旧 edges 的 key(都是旧 id),用 oldToNew 映射到新 id。
+  // 不依赖"占位类型恒为 combat"的隐式约定——未来改占位类型也不会丢边。
   const newEdges: Record<string, string[]> = {};
-  for (const row of rows) for (const n of row) newEdges[n.id] = [];
-  newEdges[boss.id] = [];
-  for (const row of rows) {
-    for (const n of row) {
-      // n.id 已是新 id;但 edges 里 key 是旧 id
-      const oldId = `${NodeType.Combat}_${n.row}_${n.col}`;
-      const oldTargets = edges[oldId] ?? [];
-      newEdges[n.id] = oldTargets
-        .map(t => (t === boss.id ? boss.id : oldToNew.get(t) ?? t))
-        // 去重
-        .filter((v, i, arr) => arr.indexOf(v) === i);
-    }
+  for (const [oldSrc, oldTargets] of Object.entries(edges)) {
+    const newSrc = oldSrc === boss.id ? boss.id : oldToNew.get(oldSrc);
+    if (!newSrc) continue;
+    newEdges[newSrc] = oldTargets
+      .map(t => (t === boss.id ? boss.id : oldToNew.get(t) ?? t))
+      // 去重
+      .filter((v, i, arr) => arr.indexOf(v) === i);
   }
 
   return { rows, boss, edges: newEdges };
@@ -184,7 +180,12 @@ export function startNodes(map: MapGraph): MapNode[] {
   return map.rows[0];
 }
 
-/** 当前可前往的节点:null 时返回起点,否则返回 edges[currentId] 对应节点。 */
+/**
+ * 当前可前往的下一层节点。
+ * - currentId === null:返回起点(rows[0])。
+ * - currentId 为已知节点:返回 edges[currentId] 对应节点。
+ * - currentId 未知(不在图中):返回空数组(无路可走)。
+ */
 export function reachableFrom(map: MapGraph, currentId: string | null): MapNode[] {
   if (currentId === null) return startNodes(map);
   const ids = map.edges[currentId] ?? [];

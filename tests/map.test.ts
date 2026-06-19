@@ -70,6 +70,11 @@ describe('generateMap', () => {
     }
   });
 
+  it('reachableFrom(未知 id) 返回空数组', () => {
+    const map = generateMap();
+    expect(reachableFrom(map, 'nonexistent_id')).toEqual([]);
+  });
+
   it('无 backward 边:每条边目标 row === 源 row + 1', () => {
     const map = generateMap();
     const allNodes = new Map<string, MapNode>();
