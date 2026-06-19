@@ -1,6 +1,7 @@
 import { CombatState, CombatPhase } from './state';
 import { Card, CardType } from './cards/types';
 import { Intent, IntentType } from './enemies/intent';
+import { isOverexposed } from './exposure';
 
 export const CARD_W = 130;
 export const CARD_H = 182;
@@ -294,7 +295,8 @@ function drawHand(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, stat
   state.hand.forEach((card, i) => {
     const x = startX + i * (CARD_W + HAND_GAP);
     const y = hoverIndex === i ? L.handBaseY - 34 : L.handBaseY;
-    drawCard(ctx, x, y, card, state.shutter >= card.cost, hoverIndex === i);
+    const playable = state.shutter >= card.cost && !isOverexposed(card);
+    drawCard(ctx, x, y, card, playable, hoverIndex === i);
   });
 }
 
@@ -340,6 +342,37 @@ function drawCard(ctx: CanvasRenderingContext2D, x: number, y: number, card: Car
   ctx.fillStyle = playable ? '#b8bdc8' : '#555';
   ctx.font = '12px monospace';
   wrapText(ctx, card.description, x + 12, y + 116, CARD_W - 24, 16);
+
+  // 照片牌 EV(曝光值)可视化:一排小圆点 + 文字
+  if (card.type === CardType.Photo) {
+    const ev = typeof card.exposure === 'number' ? card.exposure : 0;
+    const max = typeof card.maxExposure === 'number' ? card.maxExposure : 0;
+    const dotR = 3.5;
+    const dotGap = 11;
+    const dotsW = max > 1 ? (max - 1) * dotGap : 0;
+    const dotsX = x + CARD_W / 2 - dotsW / 2;
+    const dotsY = y + CARD_H - 30;
+    // 过曝 → 暗红/灰;有 EV → 琥珀;满 → 青
+    const over = ev <= 0;
+    for (let k = 0; k < max; k++) {
+      const dx = dotsX + k * dotGap;
+      const filled = k < ev;
+      if (over) {
+        ctx.fillStyle = '#5a3030';
+      } else if (filled) {
+        ctx.fillStyle = (ev < max) ? '#e6a23c' : '#4ab8ff';
+      } else {
+        ctx.fillStyle = '#3a3a44';
+      }
+      ctx.beginPath(); ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2); ctx.fill();
+    }
+    // 文字标注
+    ctx.textAlign = 'center';
+    ctx.fillStyle = over ? '#7a3a3a' : (ev < max ? '#e6a23c' : '#4ab8ff');
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(over ? '过曝' : `EV ${ev}/${max}`, x + CARD_W / 2, dotsY + 18);
+    ctx.textAlign = 'left';
+  }
 }
 
 function typeGlyph(t: CardType): string {

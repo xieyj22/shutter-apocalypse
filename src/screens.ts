@@ -3,6 +3,8 @@ import type { MapNode, MapGraph } from './map';
 import { reachableFrom, findNode, NodeType } from './map';
 import { ALL_RELICS } from './relics';
 import { restartButton } from './render';
+import { captureCard, CAPTUREABLE_IDS } from './capture';
+import { CardType, EffectType } from './cards/types';
 
 // ── 调色板(对齐 render.ts 末世暗调 + 琥珀/青高光) ──
 const C = {
@@ -52,7 +54,7 @@ function drawHUD(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, run: 
   ctx.fillStyle = C.cyan;
   ctx.fillText(`✦ ${run.relics.length} 遗物`, 260, y);
   ctx.fillStyle = C.dim;
-  ctx.fillText(`📷 ${run.album.length} 图鉴`, 380, y);
+  ctx.fillText(`📷 ${run.album.length}/${CAPTUREABLE_IDS.length} 图鉴`, 380, y);
 }
 
 function btn(
@@ -251,25 +253,56 @@ export function drawReward(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElem
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#c9a';
-      ctx.font = '40px "Segoe UI Emoji", monospace';
-      ctx.fillText('📷', r.x + r.w / 2, r.y + 60);
+      ctx.font = '34px "Segoe UI Emoji", monospace';
+      ctx.fillText('📷', r.x + r.w / 2, r.y + 48);
       ctx.fillStyle = C.ink;
-      ctx.font = 'bold 16px monospace';
-      ctx.fillText(e.name, r.x + r.w / 2, r.y + 100);
+      ctx.font = 'bold 15px monospace';
+      ctx.fillText(e.name, r.x + r.w / 2, r.y + 72);
 
-      // HP 槽
-      const barW = r.w - 24, barX = r.x + 12, barY = r.y + 120;
+      // HP 槽(紧凑)
+      const barW = r.w - 24, barX = r.x + 12, barY = r.y + 86;
       ctx.fillStyle = '#3a0d0d';
-      roundRect(ctx, barX, barY, barW, 10, 5); ctx.fill();
+      roundRect(ctx, barX, barY, barW, 8, 4); ctx.fill();
       const ratio = Math.max(0, e.hp) / e.maxHp;
       ctx.fillStyle = C.blood;
-      roundRect(ctx, barX, barY, Math.max(0, barW * ratio), 10, 5); ctx.fill();
+      roundRect(ctx, barX, barY, Math.max(0, barW * ratio), 8, 4); ctx.fill();
       ctx.fillStyle = '#fff';
-      ctx.font = '12px monospace';
-      ctx.fillText(`${Math.max(0, e.hp)} / ${e.maxHp}`, r.x + r.w / 2, barY + 28);
+      ctx.font = '11px monospace';
+      ctx.fillText(`HP ${Math.max(0, e.hp)} / ${e.maxHp}`, r.x + r.w / 2, barY + 22);
+
+      // 拍成照片牌的预览(威力/耐用权衡)
+      const photo = captureCard(e);
+      const previewY = barY + 40;
+      // 分隔线
+      ctx.strokeStyle = 'rgba(230,162,60,0.35)'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(r.x + 14, previewY - 8);
+      ctx.lineTo(r.x + r.w - 14, previewY - 8);
+      ctx.stroke();
+
+      ctx.fillStyle = C.dim; ctx.font = '10px monospace';
+      ctx.fillText('定格为', r.x + r.w / 2, previewY);
+
+      if (photo) {
+        ctx.fillStyle = C.cyan; ctx.font = 'bold 13px monospace';
+        ctx.fillText(photo.name, r.x + r.w / 2, previewY + 18);
+        // 主要伤害(牌面基础值,不含战斗内 bonus)
+        const dmgEff = photo.effects.find(ef => ef.type === EffectType.Damage);
+        ctx.fillStyle = '#ff8a7a'; ctx.font = 'bold 14px monospace';
+        ctx.fillText(dmgEff ? `⚔ ${dmgEff.amount}` : '—', r.x + r.w / 2 - 24, previewY + 38);
+        // EV(耐用)
+        const ev = photo.exposure ?? 0;
+        const max = photo.maxExposure ?? 0;
+        ctx.fillStyle = C.amber; ctx.font = 'bold 13px monospace';
+        ctx.fillText(`EV ${ev}/${max}`, r.x + r.w / 2 + 26, previewY + 38);
+      } else {
+        ctx.fillStyle = '#7a3a3a'; ctx.font = '12px monospace';
+        ctx.fillText('无法拍摄', r.x + r.w / 2, previewY + 20);
+      }
+
       ctx.fillStyle = C.amber;
-      ctx.font = 'bold 14px monospace';
-      ctx.fillText('拍摄', r.x + r.w / 2, r.y + r.h - 14);
+      ctx.font = 'bold 13px monospace';
+      ctx.fillText('点击拍摄', r.x + r.w / 2, r.y + r.h - 12);
       ctx.textAlign = 'left';
     });
   }
@@ -308,7 +341,13 @@ export function drawCampfire(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEl
   ctx.textAlign = 'left';
   drawHUD(ctx, canvas, run, 110);
 
-  const photoCount = run.deck.filter(c => c.maxExposure !== undefined).length;
+  const developable = run.deck.filter(
+    c => c.type === CardType.Photo
+      && typeof c.exposure === 'number'
+      && typeof c.maxExposure === 'number'
+      && c.exposure < c.maxExposure,
+  ).length;
+  const totalPhotos = run.deck.filter(c => c.type === CardType.Photo).length;
 
   const bx = canvas.width / 2;
   const by = 240;
@@ -317,8 +356,16 @@ export function drawCampfire(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEl
   ctx.textAlign = 'center';
   ctx.fillStyle = C.dim; ctx.font = '13px monospace';
   ctx.fillText('恢复全部照片牌曝光值', bx - 180, by + 150);
-  ctx.fillStyle = C.cyan; ctx.font = 'bold 14px monospace';
-  ctx.fillText(`📷 照片牌 ${photoCount} 张`, bx - 180, by + 172);
+  if (developable > 0) {
+    ctx.fillStyle = C.cyan; ctx.font = 'bold 14px monospace';
+    ctx.fillText(`📷 将恢复 ${developable} 张照片牌曝光`, bx - 180, by + 172);
+  } else if (totalPhotos > 0) {
+    ctx.fillStyle = C.dim; ctx.font = 'bold 13px monospace';
+    ctx.fillText('📷 暂无照片需显影(曝光已满)', bx - 180, by + 172);
+  } else {
+    ctx.fillStyle = C.dim; ctx.font = 'bold 13px monospace';
+    ctx.fillText('📷 暂无照片需显影', bx - 180, by + 172);
+  }
   // 休息
   btn(ctx, bx + 40, by, 280, 120, '休息', true, C.elite);
   ctx.fillStyle = C.dim; ctx.font = '13px monospace';
