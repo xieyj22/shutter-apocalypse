@@ -1,11 +1,19 @@
 import { CombatPhase } from './state';
-import { startCombat, playCard, endTurn } from './combat';
-import { starterDeck } from './cards/pool';
-import { makeTarget } from './enemies/types';
-import { render, hitTestHand, endTurnButton } from './render';
-
-let state = startCombat(starterDeck(), [makeTarget()]);
-let hoverIndex = -1;
+import { playCard, endTurn } from './combat';
+import { EffectType } from './cards/types';
+import { RunPhase, newRun, type RunState } from './run';
+import { enterNode, finishCombat, captureChoice, skipCapture, campfireDevelop, campfireRest } from './nodes';
+import { ALL_RELICS } from './relics';
+import {
+  render, hitTestHand, hitTestEnemy, endTurnButton, restartButton, enemyPositions,
+} from './render';
+import { createFx, updateFx, drawFx, spawnFloat, spawnShake, spawnFlash, shakeOffset } from './fx';
+import type { FxState } from './fx';
+import {
+  drawMap, hitTestMap, drawReward, hitTestReward,
+  drawCampfire, hitTestCampfire, drawShop, hitTestShop,
+  drawEvent, hitTestEvent, drawRunEnd, SHOP_RELIC_COST,
+} from './screens';
 
 function toCanvasCoords(canvas: HTMLCanvasElement, clientX: number, clientY: number): [number, number] {
   const rect = canvas.getBoundingClientRect();
@@ -14,31 +22,206 @@ function toCanvasCoords(canvas: HTMLCanvasElement, clientX: number, clientY: num
   return [mx, my];
 }
 
-export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
-  canvas.addEventListener('click', (ev) => {
-    if (state.phase !== CombatPhase.PlayerTurn) return;
-    const [mx, my] = toCanvasCoords(canvas, ev.clientX, ev.clientY);
+/** 判定 run 是否进入了战斗阶段(独立函数避免 switch 窄化导致 TS 误判相位比较)。 */
+function isCombatPhase(run: RunState): boolean {
+  return run.phase === RunPhase.Combat;
+}
 
-    const b = endTurnButton(canvas);
-    if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
-      endTurn(state);
-      return;
+export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
+  // 顶层 FSM:run.phase 驱动渲染 + 点击分发。战斗状态生命周期绑定在 run.combat。
+  let run: RunState = newRun();
+  let hoverIndex = -1;
+  let selectedEnemy = 0;
+  const fx: FxState = createFx();
+
+  function resetRun(): void {
+    run = newRun();
+    selectedEnemy = 0;
+    hoverIndex = -1;
+    fx.floats = [];
+    fx.shake = 0;
+    fx.flash = 0;
+  }
+
+  /** 战斗中打出手牌第 idx 张:自动选活敌 + Juice 飘字/震屏/红闪。 */
+  function doPlayCard(idx: number): void {
+    const state = run.combat;
+    if (!state) return;
+    const card = state.hand[idx];
+    if (!card) return;
+    let target = selectedEnemy;
+    if (card.effects.some(e => e.type === EffectType.Damage)) {
+      if (state.enemies[target] && state.enemies[target].hp <= 0) {
+        const firstAlive = state.enemies.findIndex(e => e.hp > 0);
+        if (firstAlive >= 0) { target = firstAlive; selectedEnemy = target; }
+      }
     }
-    const idx = hitTestHand(state, canvas, mx, my);
-    if (idx >= 0) playCard(state, idx, 0);
+    const enemyHpBefore = state.enemies[target]?.hp ?? 0;
+    const blockBefore = state.playerBlock;
+    const r = playCard(state, idx, target);
+    if (!r.ok) return;
+
+    // Juice:伤害飘字 + 震屏 + 红闪
+    if (state.enemies[target]) {
+      const dmg = enemyHpBefore - state.enemies[target].hp;
+      if (dmg > 0) {
+        const tp = enemyPositions(canvas, state.enemies.length)[target];
+        spawnFloat(fx, tp.x, tp.y - 30, `-${dmg}`, '#ff7a6a', 30);
+        spawnShake(fx, 6);
+        spawnFlash(fx, '#ff3030', 0.22);
+      }
+    }
+    const blockGain = state.playerBlock - blockBefore;
+    if (blockGain > 0) {
+      spawnFloat(fx, 235, canvas.height - 70, `+${blockGain} 🛡`, '#5ac8ff', 22);
+    }
+    checkCombatEnd();
+  }
+
+  /** 战斗中结束回合:敌人行动 + 受击飘字。 */
+  function doEndTurn(): void {
+    const state = run.combat;
+    if (!state) return;
+    const hpBefore = state.playerHp;
+    endTurn(state);
+    const dmg = hpBefore - state.playerHp;
+    if (dmg > 0) {
+      spawnFloat(fx, 235, canvas.height - 120, `-${dmg}`, '#ff5050', 32);
+      spawnShake(fx, 10);
+      spawnFlash(fx, '#ff0000', 0.4);
+    }
+    checkCombatEnd();
+  }
+
+  /** 战斗胜负结算:把 CombatPhase 切到 Reward/Victory/Defeat。 */
+  function checkCombatEnd(): void {
+    const c = run.combat;
+    if (c && (c.phase === CombatPhase.Victory || c.phase === CombatPhase.Defeat)) {
+      finishCombat(run);
+    }
+  }
+
+  // ── 点击分发 ─────────────────────────────────────────────
+  canvas.addEventListener('click', (ev) => {
+    const [mx, my] = toCanvasCoords(canvas, ev.clientX, ev.clientY);
+    switch (run.phase) {
+      case RunPhase.Map: {
+        const id = hitTestMap(run, canvas, mx, my);
+        if (id) {
+          enterNode(run, id);
+          // enterNode 可能把 phase 切到 Combat(战斗节点);重置选中目标。
+          if (isCombatPhase(run)) selectedEnemy = 0;
+        }
+        break;
+      }
+      case RunPhase.Combat: {
+        const state = run.combat;
+        if (!state) return;
+        // 仅玩家回合响应(胜负已由 finishCombat 切走,不在此处理 restart)
+        if (state.phase !== CombatPhase.PlayerTurn) return;
+        const b = endTurnButton(canvas);
+        if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+          doEndTurn();
+          return;
+        }
+        const ei = hitTestEnemy(state, canvas, mx, my);
+        if (ei >= 0 && state.enemies[ei].hp > 0) {
+          selectedEnemy = ei;
+          return;
+        }
+        const idx = hitTestHand(state, canvas, mx, my);
+        if (idx >= 0) doPlayCard(idx);
+        break;
+      }
+      case RunPhase.Reward: {
+        const h = hitTestReward(canvas, run, mx, my);
+        if (!h) break;
+        if (h.kind === 'capture') captureChoice(run, h.index);
+        else skipCapture(run);
+        break;
+      }
+      case RunPhase.Campfire: {
+        const a = hitTestCampfire(canvas, mx, my);
+        if (a === 'develop') campfireDevelop(run);
+        else if (a === 'rest') campfireRest(run);
+        break;
+      }
+      case RunPhase.Shop: {
+        const h = hitTestShop(canvas, run, mx, my);
+        if (!h) break;
+        if (h.kind === 'buy') {
+          const offer = ALL_RELICS.find(r => !run.relics.some(o => o.id === r.id));
+          if (offer && run.films >= SHOP_RELIC_COST) {
+            run.films -= SHOP_RELIC_COST;
+            run.relics.push(offer);
+          }
+        } else {
+          run.phase = RunPhase.Map;
+        }
+        break;
+      }
+      case RunPhase.Event: {
+        const h = hitTestEvent(canvas, mx, my);
+        if (!h) break;
+        if (h.kind === 'accept') {
+          run.hp = Math.max(1, run.hp - 8);
+          run.films += 20;
+          run.phase = RunPhase.Map;
+        } else {
+          run.phase = RunPhase.Map;
+        }
+        break;
+      }
+      case RunPhase.Victory:
+      case RunPhase.Defeat: {
+        const rb = restartButton(canvas);
+        if (mx >= rb.x && mx <= rb.x + rb.w && my >= rb.y && my <= rb.y + rb.h) {
+          resetRun();
+        }
+        break;
+      }
+      default:
+        break;
+    }
   });
 
+  // ── hover:仅战斗阶段生效 ─────────────────────────────────
   canvas.addEventListener('mousemove', (ev) => {
     const [mx, my] = toCanvasCoords(canvas, ev.clientX, ev.clientY);
-    hoverIndex = hitTestHand(state, canvas, mx, my);
+    if (run.phase === RunPhase.Combat && run.combat) {
+      hoverIndex = hitTestHand(run.combat, canvas, mx, my);
+    } else {
+      hoverIndex = -1;
+    }
   });
 
+  // ── rAF:dt / fx / 按 phase 渲染 ─────────────────────────
   let last = performance.now();
   function frame(now: number): void {
-    const dt = (now - last) / 1000; // delta time 占位,Plan 5 接入动画
+    const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    void dt;
-    render(ctx, canvas, state, hoverIndex);
+    updateFx(fx, dt);
+    const off = shakeOffset(fx);
+    ctx.save();
+    ctx.translate(off.x, off.y);
+
+    if (run.phase === RunPhase.Combat && run.combat) {
+      render(ctx, canvas, run.combat, hoverIndex, selectedEnemy);
+      drawFx(ctx, fx, canvas);
+    } else {
+      switch (run.phase) {
+        case RunPhase.Map: drawMap(ctx, canvas, run); break;
+        case RunPhase.Reward: drawReward(ctx, canvas, run); break;
+        case RunPhase.Campfire: drawCampfire(ctx, canvas, run); break;
+        case RunPhase.Shop: drawShop(ctx, canvas, run); break;
+        case RunPhase.Event: drawEvent(ctx, canvas, run); break;
+        case RunPhase.Victory:
+        case RunPhase.Defeat: drawRunEnd(ctx, canvas, run); break;
+        default: break;
+      }
+    }
+
+    ctx.restore();
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

@@ -1,6 +1,8 @@
-import { Card, CardType, EffectType } from './cards/types';
+import { Card, CardType, EffectType, TargetType } from './cards/types';
 import { applyDamage } from './cards/effects';
 import { EnemyState } from './enemies/types';
+import { IntentType, intentForTurn } from './enemies/intent';
+import { isOverexposed, expendExposure } from './exposure';
 import { CombatPhase, CombatState, drawCards, shuffle } from './state';
 
 export interface PlayResult {
@@ -8,23 +10,43 @@ export interface PlayResult {
   reason?: string;
 }
 
-/** 开局:洗牌、抽 5、快门 3。 */
-export function startCombat(deck: Card[], enemies: EnemyState[]): CombatState {
+/** startCombat 可选配置(Task B:让遗物加成在战斗里生效)。 */
+export interface CombatOpts {
+  maxShutter?: number;     // 默认 3
+  startDraw?: number;      // 默认 5
+  photoDamage?: number;    // 默认 0 → 写入 state.photoDamageBonus
+  turnEndBlock?: number;   // 默认 0 → 写入 state.turnEndBlockBonus
+  playerHp?: number;       // 默认 50
+  playerMaxHp?: number;    // 默认 50
+}
+
+/** 开局:洗牌、抽 startDraw、快门 maxShutter。 */
+export function startCombat(
+  deck: Card[],
+  enemies: EnemyState[],
+  opts: CombatOpts = {},
+): CombatState {
+  const maxShutter = opts.maxShutter ?? 3;
+  const startDraw = opts.startDraw ?? 5;
+  const playerHp = opts.playerHp ?? 50;
+  const playerMaxHp = opts.playerMaxHp ?? 50;
   const state: CombatState = {
     turn: 1,
-    playerHp: 50,
-    playerMaxHp: 50,
+    playerHp,
+    playerMaxHp,
     playerBlock: 0,
-    shutter: 3,
-    maxShutter: 3,
+    shutter: maxShutter,
+    maxShutter,
     drawPile: [...deck],
     hand: [],
     discardPile: [],
     enemies: enemies.map(e => ({ ...e })),
     phase: CombatPhase.PlayerTurn,
+    photoDamageBonus: opts.photoDamage ?? 0,
+    turnEndBlockBonus: opts.turnEndBlock ?? 0,
   };
   shuffle(state.drawPile);
-  drawCards(state, 5);
+  drawCards(state, startDraw);
   return state;
 }
 
@@ -37,7 +59,15 @@ export function playCard(
   const card = state.hand[handIndex];
   if (!card) return { ok: false, reason: 'no card at index' };
   if (state.phase !== CombatPhase.PlayerTurn) return { ok: false, reason: 'not player turn' };
+  if (isOverexposed(card)) return { ok: false, reason: 'overexposed' };
   if (state.shutter < card.cost) return { ok: false, reason: 'not enough shutter' };
+
+  // 目标校验在花快门之前:无效目标(越界/已死)不应静默扣费并让牌进弃牌堆。
+  const needsTarget = card.effects.some(e => e.type === EffectType.Damage) && card.targetType === TargetType.Enemy;
+  if (needsTarget) {
+    const enemy = state.enemies[targetEnemyIndex];
+    if (!enemy || enemy.hp <= 0) return { ok: false, reason: 'invalid target' };
+  }
 
   state.shutter -= card.cost;
 
@@ -45,7 +75,10 @@ export function playCard(
     switch (effect.type) {
       case EffectType.Damage: {
         const enemy = state.enemies[targetEnemyIndex];
-        if (enemy) applyDamage(enemy, effect.amount);
+        if (enemy) {
+          const bonus = card.type === CardType.Photo ? state.photoDamageBonus : 0;
+          applyDamage(enemy, effect.amount + bonus);
+        }
         break;
       }
       case EffectType.Block:
@@ -60,10 +93,8 @@ export function playCard(
     }
   }
 
-  // 照片牌曝光 -1(Plan 3 启用照片牌后生效)
-  if (card.type === CardType.Photo && typeof card.exposure === 'number') {
-    card.exposure -= 1;
-  }
+  // 照片牌打出曝光 -1(过曝检查已在扣快门前完成)
+  expendExposure(card);
 
   // 从手牌移除并进弃牌堆(retain 牌回合结束时才留,打出后仍进弃牌堆)
   state.hand.splice(handIndex, 1);
@@ -73,22 +104,64 @@ export function playCard(
   return { ok: true };
 }
 
-/** 结束玩家回合:弃手牌、清护盾、敌人回合占位(Plan 2)、新回合抽 5。 */
+/** 结束玩家回合 → 敌人回合 → 新玩家回合。护盾在「新玩家回合开始」时清(才能挡敌人攻击)。 */
 export function endTurn(state: CombatState): void {
+  // 1. 玩家弃手牌(retain 除外)。护盾暂不清——要挡接下来的敌人攻击。
   const retain: Card[] = [];
   for (const card of state.hand) {
     if (card.retain) retain.push(card);
     else state.discardPile.push(card);
   }
   state.hand = retain;
+
+  // 2. 敌人回合:先清敌人上回合护盾,再按当前意图行动(此时玩家护盾仍有效)
+  state.phase = CombatPhase.EnemyTurn;
+  state.playerBlock += state.turnEndBlockBonus;
+  for (const enemy of state.enemies) enemy.block = 0;
+  for (const enemy of state.enemies) {
+    if (enemy.hp > 0) executeIntent(state, enemy);
+  }
+
+  // 3. 玩家阵亡 → 失败,不再开新回合(敌人回合只会产生 Defeat,不会 Victory)
+  if (state.playerHp <= 0) {
+    state.phase = CombatPhase.Defeat;
+    return;
+  }
+
+  // 4. 翻新敌人意图为下回合将执行的动作
+  for (const enemy of state.enemies) {
+    if (enemy.hp > 0) enemy.intent = intentForTurn(enemy.behavior, state.turn);
+  }
+
+  // 5. 新玩家回合:清护盾、回合 +1、快门重置、抽 5
+  state.phase = CombatPhase.PlayerTurn;
   state.playerBlock = 0;
-
-  // TODO(Plan 2): 敌人按意图行动;靶子不攻击。
-
   state.turn += 1;
   state.shutter = state.maxShutter;
   drawCards(state, 5);
-  updatePhase(state);
+}
+
+/** 执行敌人当前意图,作用于战斗状态(玩家受击 / 敌人自身增益)。 */
+function executeIntent(state: CombatState, enemy: EnemyState): void {
+  const { type, amount } = enemy.intent;
+  switch (type) {
+    case IntentType.Attack: {
+      const damage = amount + enemy.charge;
+      enemy.charge = 0;
+      const absorbed = Math.min(state.playerBlock, damage);
+      state.playerBlock -= absorbed;
+      state.playerHp -= damage - absorbed;
+      break;
+    }
+    case IntentType.Defend:
+      enemy.block += amount;
+      break;
+    case IntentType.Charge:
+      enemy.charge += amount;
+      break;
+    case IntentType.Sleep:
+      break;
+  }
 }
 
 function updatePhase(state: CombatState): void {
