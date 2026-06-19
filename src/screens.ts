@@ -7,6 +7,7 @@ import { captureCard, CAPTUREABLE_IDS } from './capture';
 import { isDevelopable } from './exposure';
 import { drawSprite, SPRITES } from './sprites';
 import { CardType, EffectType } from './cards/types';
+import { PROLOGUE, BOSS_INTRO, VICTORY_EPILOGUE, DEFEAT_EPILOGUE } from './story';
 
 // ── 调色板(对齐 render.ts 末世暗调 + 琥珀/青高光) ──
 const C = {
@@ -350,6 +351,16 @@ export function drawCampfire(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEl
   ctx.textAlign = 'left';
   drawHUD(ctx, canvas, run, 110);
 
+  // 篝火独白(T4b):在副标题下加一行随机独白
+  const line = run.campfireLineShown ?? '';
+  if (line) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = C.amber;
+    ctx.font = 'italic 14px monospace';
+    wrapTextCenter(ctx, line, canvas.width / 2, 140, canvas.width - 120, 20);
+    ctx.textAlign = 'left';
+  }
+
   const developable = run.deck.filter(isDevelopable).length;
   const totalPhotos = run.deck.filter(c => c.type === CardType.Photo).length;
 
@@ -450,23 +461,35 @@ export function hitTestShop(canvas: HTMLCanvasElement, run: RunState, mx: number
 }
 
 // ── 事件 ──
-export type EventHit = { kind: 'accept' } | { kind: 'reject' };
+// 事件按钮纵向排列的几何(供 draw 与 hitTest 共用)。
+const EVENT_BTN_W = 420;
+const EVENT_BTN_H = 52;
+const EVENT_BTN_GAP = 14;
+
+function eventButtonRect(canvas: HTMLCanvasElement, i: number): { x: number; y: number; w: number; h: number } {
+  const x = canvas.width / 2 - EVENT_BTN_W / 2;
+  const y = 340 + i * (EVENT_BTN_H + EVENT_BTN_GAP);
+  return { x, y, w: EVENT_BTN_W, h: EVENT_BTN_H };
+}
 
 export function drawEvent(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, run: RunState): void {
   drawBackground(ctx, canvas);
 
+  const ev = run.currentEvent ?? null;
+
   ctx.textAlign = 'center';
   ctx.fillStyle = C.ink;
   ctx.font = 'bold 30px monospace';
-  ctx.fillText('❓ 暗房交易', canvas.width / 2, 60);
+  ctx.fillText('❓ ' + (ev ? ev.title : '事件'), canvas.width / 2, 60);
   ctx.fillStyle = C.dim;
   ctx.font = '14px monospace';
-  ctx.fillText('一个流浪者递来沾血的胶卷……', canvas.width / 2, 88);
+  ctx.fillText('做出选择,每张底片都记录着代价', canvas.width / 2, 88);
   ctx.textAlign = 'left';
   drawHUD(ctx, canvas, run, 110);
 
-  const bw = 560, bh = 200;
-  const bx = canvas.width / 2 - bw / 2, by = 200;
+  // 情境描写框
+  const bw = 640, bh = 200;
+  const bx = canvas.width / 2 - bw / 2, by = 130;
   const g = ctx.createLinearGradient(bx, by, bx, by + bh);
   g.addColorStop(0, '#241c2e');
   g.addColorStop(1, '#14101a');
@@ -476,21 +499,35 @@ export function drawEvent(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
   roundRect(ctx, bx, by, bw, bh, 16); ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.fillStyle = C.ink; ctx.font = 'bold 18px monospace';
-  wrapTextCenter(ctx, '「献祭 8 HP,换取 20 底片。光会吞噬血肉,但能留下影像。」', bx + bw / 2, by + 80, bw - 60, 26);
-  ctx.fillStyle = C.blood; ctx.font = 'bold 16px monospace';
-  ctx.fillText(`-8 HP (当前 ${run.hp})`, bx + bw / 2, by + 150);
-  ctx.fillStyle = C.amber;
-  ctx.fillText(`+20 🎞`, bx + bw / 2, by + 178);
+  ctx.fillStyle = C.ink; ctx.font = 'italic 16px monospace';
+  if (ev) {
+    wrapTextCenter(ctx, ev.prompt, bx + bw / 2, by + bh / 2, bw - 60, 24);
+  } else {
+    ctx.fillStyle = C.dim; ctx.font = '16px monospace';
+    ctx.fillText('无事件', bx + bw / 2, by + bh / 2);
+  }
   ctx.textAlign = 'left';
 
-  btn(ctx, canvas.width / 2 - 200, canvas.height - 110, 180, 56, '接受', true, C.blood);
-  btn(ctx, canvas.width / 2 + 20, canvas.height - 110, 180, 56, '拒绝', true, '#4a4a8a');
+  // 选项按钮(纵向排列)
+  if (ev) {
+    ev.choices.forEach((c, i) => {
+      const r = eventButtonRect(canvas, i);
+      btn(ctx, r.x, r.y, r.w, r.h, c.label, true, i === 0 ? C.elite : '#4a4a8a');
+    });
+  } else {
+    // 防御:无事件时给一个「离开」按钮
+    const r = eventButtonRect(canvas, 0);
+    btn(ctx, r.x, r.y, r.w, r.h, '离开', true, '#4a4a8a');
+  }
 }
 
-export function hitTestEvent(canvas: HTMLCanvasElement, mx: number, my: number): EventHit | null {
-  if (hitBtn({ x: canvas.width / 2 - 200, y: canvas.height - 110, w: 180, h: 56 }, mx, my)) return { kind: 'accept' };
-  if (hitBtn({ x: canvas.width / 2 + 20, y: canvas.height - 110, w: 180, h: 56 }, mx, my)) return { kind: 'reject' };
+/** 返回被点中的 choice 索引;否则 null。无事件时点「离开」返回 0(走兜底分支)。 */
+export function hitTestEvent(canvas: HTMLCanvasElement, run: RunState, mx: number, my: number): number | null {
+  const count = run.currentEvent ? run.currentEvent.choices.length : 1;
+  for (let i = 0; i < count; i++) {
+    const r = eventButtonRect(canvas, i);
+    if (hitBtn(r, mx, my)) return i;
+  }
   return null;
 }
 
@@ -502,7 +539,7 @@ export function drawRunEnd(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElem
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const bw = 520, bh = 240;
+  const bw = 560, bh = 320;
   const bx = canvas.width / 2 - bw / 2, by = canvas.height / 2 - bh / 2 - 40;
   const g = ctx.createLinearGradient(bx, by, bx, by + bh);
   g.addColorStop(0, won ? '#1c2a1a' : '#2a1414');
@@ -514,12 +551,13 @@ export function drawRunEnd(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElem
 
   ctx.textAlign = 'center';
   ctx.fillStyle = won ? '#5fe06a' : '#e25a5a';
-  ctx.font = 'bold 46px monospace';
-  ctx.fillText(won ? '末世已定格' : '显影失败', canvas.width / 2, by + 80);
-  ctx.fillStyle = C.dim; ctx.font = '16px monospace';
-  ctx.fillText(won ? '暗房暴君被封存进底片' : '你的底片在光中褪色……', canvas.width / 2, by + 116);
+  ctx.font = 'bold 42px monospace';
+  ctx.fillText(won ? '末世已定格' : '显影失败', canvas.width / 2, by + 60);
+  // 结语:替换原短文为多行 epilogue
+  ctx.fillStyle = won ? '#cfe8c8' : '#e8b8b8'; ctx.font = 'italic 15px monospace';
+  wrapTextCenter(ctx, won ? VICTORY_EPILOGUE : DEFEAT_EPILOGUE, bx + bw / 2, by + 140, bw - 60, 24);
   ctx.fillStyle = C.amber; ctx.font = 'bold 15px monospace';
-  ctx.fillText(`HP ${run.hp}/${run.maxHp}   🎞 ${run.films}   ✦ ${run.relics.length} 遗物   📷 ${run.album.length} 图鉴`, canvas.width / 2, by + 152);
+  ctx.fillText(`HP ${run.hp}/${run.maxHp}   🎞 ${run.films}   ✦ ${run.relics.length} 遗物   📷 ${run.album.length} 图鉴`, canvas.width / 2, by + bh - 70);
   ctx.textAlign = 'left';
 
   const b = restartButton(canvas);
@@ -543,4 +581,77 @@ function wrapTextCenter(ctx: CanvasRenderingContext2D, text: string, cx: number,
   const startY = y - totalH / 2;
   ctx.textAlign = 'center';
   lines.forEach((ln, i) => ctx.fillText(ln, cx, startY + i * lh));
+}
+
+// ── 序章覆盖层(T4b) ──────────────────────────────────────
+//  首次进 Map 时叠在 drawMap 之上,半透明黑底 + 文本框 + 「继续 ▶」按钮。
+
+export function prologueButtonRect(canvas: HTMLCanvasElement): { x: number; y: number; w: number; h: number } {
+  return { x: canvas.width / 2 - 90, y: canvas.height / 2 + 120, w: 180, h: 50 };
+}
+
+/** 序章覆盖层:全屏半透明黑底 + 居中圆角文本框 + PROLOGUE + 「继续 ▶」按钮。 */
+export function drawPrologueOverlay(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const bw = 560, bh = 320;
+  const bx = canvas.width / 2 - bw / 2, by = canvas.height / 2 - bh / 2 - 20;
+  const g = ctx.createLinearGradient(bx, by, bx, by + bh);
+  g.addColorStop(0, '#1c1828');
+  g.addColorStop(1, '#0e0c14');
+  ctx.fillStyle = g;
+  roundRect(ctx, bx, by, bw, bh, 16); ctx.fill();
+  ctx.strokeStyle = C.amber; ctx.lineWidth = 3;
+  roundRect(ctx, bx, by, bw, bh, 16); ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = C.amber;
+  ctx.font = 'bold 24px monospace';
+  ctx.fillText('序 · 定影师', bx + bw / 2, by + 56);
+  ctx.fillStyle = C.ink;
+  ctx.font = '15px monospace';
+  wrapTextCenter(ctx, PROLOGUE, bx + bw / 2, by + bh / 2 + 10, bw - 60, 26);
+  ctx.textAlign = 'left';
+
+  const b = prologueButtonRect(canvas);
+  btn(ctx, b.x, b.y, b.w, b.h, '继续 ▶', true, C.amber);
+}
+
+/** 命中「继续」按钮则返回 true。 */
+export function hitTestPrologueButton(canvas: HTMLCanvasElement, mx: number, my: number): boolean {
+  const b = prologueButtonRect(canvas);
+  return hitBtn(b, mx, my);
+}
+
+// ── Boss 登场横幅(T4b) ───────────────────────────────────
+//  叠在战斗画面上方:半透明黑条 + BOSS_INTRO。
+
+export function drawBossIntroBanner(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
+  // 全屏暗化(强调登场)
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // 中央圆角文本条
+  const bw = 620, bh = 200;
+  const bx = canvas.width / 2 - bw / 2, by = canvas.height / 2 - bh / 2;
+  const g = ctx.createLinearGradient(bx, by, bx, by + bh);
+  g.addColorStop(0, '#2a0e0e');
+  g.addColorStop(1, '#160808');
+  ctx.fillStyle = g;
+  roundRect(ctx, bx, by, bw, bh, 16); ctx.fill();
+  ctx.strokeStyle = '#ff3b3b'; ctx.lineWidth = 3;
+  roundRect(ctx, bx, by, bw, bh, 16); ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ff3b3b';
+  ctx.font = 'bold 26px monospace';
+  ctx.fillText('暗房暴君', bx + bw / 2, by + 48);
+  ctx.fillStyle = C.ink;
+  ctx.font = 'italic 15px monospace';
+  wrapTextCenter(ctx, BOSS_INTRO, bx + bw / 2, by + bh / 2 + 18, bw - 60, 26);
+  ctx.fillStyle = C.dim;
+  ctx.font = '13px monospace';
+  ctx.fillText('打出一张牌或结束回合,继续……', bx + bw / 2, by + bh - 18);
+  ctx.textAlign = 'left';
 }

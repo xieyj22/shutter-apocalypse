@@ -13,6 +13,7 @@ import {
   drawMap, hitTestMap, drawReward, hitTestReward,
   drawCampfire, hitTestCampfire, drawShop, hitTestShop,
   drawEvent, hitTestEvent, drawRunEnd, SHOP_RELIC_COST,
+  drawPrologueOverlay, hitTestPrologueButton, drawBossIntroBanner,
 } from './screens';
 
 function toCanvasCoords(canvas: HTMLCanvasElement, clientX: number, clientY: number): [number, number] {
@@ -47,6 +48,10 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
   function doPlayCard(idx: number): void {
     const state = run.combat;
     if (!state) return;
+    // Boss 登场横幅:玩家首次行动时消失
+    if (run.combat && run.nodeId === run.map.boss.id && !run.bossIntroShown) {
+      run.bossIntroShown = true;
+    }
     const card = state.hand[idx];
     if (!card) return;
     let target = selectedEnemy;
@@ -82,6 +87,10 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
   function doEndTurn(): void {
     const state = run.combat;
     if (!state) return;
+    // Boss 登场横幅:玩家首次行动(结束回合)时消失
+    if (run.combat && run.nodeId === run.map.boss.id && !run.bossIntroShown) {
+      run.bossIntroShown = true;
+    }
     const hpBefore = state.playerHp;
     endTurn(state);
     const dmg = hpBefore - state.playerHp;
@@ -106,6 +115,13 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     const [mx, my] = toCanvasCoords(canvas, ev.clientX, ev.clientY);
     switch (run.phase) {
       case RunPhase.Map: {
+        // 序章未关闭时:只响应「继续」按钮,不让点节点
+        if (!run.seenPrologue) {
+          if (hitTestPrologueButton(canvas, mx, my)) {
+            run.seenPrologue = true;
+          }
+          return;
+        }
         const id = hitTestMap(run, canvas, mx, my);
         if (id) {
           enterNode(run, id);
@@ -161,15 +177,14 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         break;
       }
       case RunPhase.Event: {
-        const h = hitTestEvent(canvas, mx, my);
-        if (!h) break;
-        if (h.kind === 'accept') {
-          run.hp = Math.max(1, run.hp - 8);
-          run.films += 20;
-          run.phase = RunPhase.Map;
-        } else {
-          run.phase = RunPhase.Map;
+        const i = hitTestEvent(canvas, run, mx, my);
+        if (i === null) break;
+        if (run.currentEvent && run.currentEvent.choices[i]) {
+          // apply 只改数据;phase 由这里在 apply 后设
+          run.currentEvent.choices[i].apply(run);
         }
+        run.currentEvent = null;
+        run.phase = RunPhase.Map;
         break;
       }
       case RunPhase.Victory:
@@ -208,9 +223,17 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     if (run.phase === RunPhase.Combat && run.combat) {
       render(ctx, canvas, run.combat, hoverIndex, selectedEnemy);
       drawFx(ctx, fx, canvas);
+      // Boss 登场横幅:仅在 Boss 战斗中且尚未显示过时叠加
+      if (run.nodeId === run.map.boss.id && run.combat && !run.bossIntroShown) {
+        drawBossIntroBanner(ctx, canvas);
+      }
     } else {
       switch (run.phase) {
-        case RunPhase.Map: drawMap(ctx, canvas, run); break;
+        case RunPhase.Map:
+          drawMap(ctx, canvas, run);
+          // 序章覆盖层:首次进 Map 且未展示时叠加
+          if (!run.seenPrologue) drawPrologueOverlay(ctx, canvas);
+          break;
         case RunPhase.Reward: drawReward(ctx, canvas, run); break;
         case RunPhase.Campfire: drawCampfire(ctx, canvas, run); break;
         case RunPhase.Shop: drawShop(ctx, canvas, run); break;
