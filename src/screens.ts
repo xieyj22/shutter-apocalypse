@@ -1,4 +1,4 @@
-import type { RunState } from './run';
+import { RunPhase, type RunState } from './run';
 import type { MapNode, MapGraph } from './map';
 import { reachableFrom, findNode, NodeType } from './map';
 import { ALL_RELICS } from './relics';
@@ -107,7 +107,7 @@ const MAP_BOTTOM_PAD = 90;
 const NODE_R = 26;
 
 function nodeCenter(canvas: HTMLCanvasElement, node: MapNode): { x: number; y: number } {
-  const rows = node.row === 8 ? 9 : 9; // rows[0..7] + boss 行 = 9 行视觉
+  const rows = 9; // rows[0..7] + boss 行 = 9 行视觉
   const usableH = canvas.height - MAP_TOP - MAP_BOTTOM_PAD;
   const rowSpan = usableH / (rows - 1);
   const y = MAP_TOP + node.row * rowSpan;
@@ -447,7 +447,7 @@ export function hitTestEvent(canvas: HTMLCanvasElement, mx: number, my: number):
 export function drawRunEnd(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, run: RunState): void {
   drawBackground(ctx, canvas);
 
-  const won = run.phase === 'victory';
+  const won = run.phase === RunPhase.Victory;
   ctx.fillStyle = 'rgba(0,0,0,0.5)';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
