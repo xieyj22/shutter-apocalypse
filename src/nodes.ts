@@ -55,7 +55,7 @@ export function finishCombat(run: RunState): void {
   if (!c) return; // 防御
   if (c.phase === CombatPhase.Victory) {
     run.hp = c.playerHp;
-    const node = findNode(run.map, run.nodeId ?? '');
+    const node = run.nodeId ? findNode(run.map, run.nodeId) : undefined;
     const baseFilms =
       node?.type === NodeType.Boss ? 40 :
       node?.type === NodeType.Elite ? 18 :

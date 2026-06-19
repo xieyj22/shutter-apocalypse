@@ -128,6 +128,16 @@ describe('finishCombat', () => {
     const run = newRun(() => 0.5);
     expect(() => finishCombat(run)).not.toThrow();
   });
+
+  it('非终态 phase(PlayerTurn 误调)→ 判 Defeat(防御)', () => {
+    const run = newRun(() => 0.5);
+    const id = findNodeId(run, NodeType.Combat);
+    enterNode(run, id);
+    run.combat!.phase = CombatPhase.PlayerTurn; // 误调:非 Victory 一律按 Defeat
+    finishCombat(run);
+    expect(run.phase).toBe(RunPhase.Defeat);
+    expect(run.combat).toBeNull();
+  });
 });
 
 describe('captureChoice', () => {
@@ -164,6 +174,18 @@ describe('captureChoice', () => {
   it('lastEnemies=null 时防御', () => {
     const run = newRun(() => 0.5);
     expect(() => captureChoice(run, 0)).not.toThrow();
+  });
+
+  it('未知敌人(captureCard 返回 null)→ 不入组、不崩、仍切 Map', () => {
+    const run = newRun(() => 0.5);
+    const unknown = makeFadedEcho();
+    unknown.id = 'mystery_uncapturable';
+    run.lastEnemies = [unknown];
+    const beforeLen = run.deck.length;
+    expect(() => captureChoice(run, 0)).not.toThrow();
+    expect(run.deck.length).toBe(beforeLen);
+    expect(run.phase).toBe(RunPhase.Map);
+    expect(run.lastEnemies).toBeNull();
   });
 });
 
