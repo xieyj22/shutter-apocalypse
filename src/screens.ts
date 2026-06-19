@@ -4,6 +4,7 @@ import { reachableFrom, findNode, NodeType } from './map';
 import { ALL_RELICS } from './relics';
 import { restartButton } from './render';
 import { captureCard, CAPTUREABLE_IDS } from './capture';
+import { isDevelopable } from './exposure';
 import { CardType, EffectType } from './cards/types';
 
 // ── 调色板(对齐 render.ts 末世暗调 + 琥珀/青高光) ──
@@ -341,12 +342,7 @@ export function drawCampfire(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEl
   ctx.textAlign = 'left';
   drawHUD(ctx, canvas, run, 110);
 
-  const developable = run.deck.filter(
-    c => c.type === CardType.Photo
-      && typeof c.exposure === 'number'
-      && typeof c.maxExposure === 'number'
-      && c.exposure < c.maxExposure,
-  ).length;
+  const developable = run.deck.filter(isDevelopable).length;
   const totalPhotos = run.deck.filter(c => c.type === CardType.Photo).length;
 
   const bx = canvas.width / 2;

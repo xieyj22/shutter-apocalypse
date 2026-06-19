@@ -5,6 +5,14 @@ export function isOverexposed(card: Card): boolean {
   return card.type === CardType.Photo && (card.exposure ?? 0) <= 0;
 }
 
+/** 照片牌且曝光未满 → 可在篝火显影(develop 的读语义对偶)。非照片牌/已满/缺字段 → false。 */
+export function isDevelopable(card: Card): boolean {
+  return card.type === CardType.Photo
+    && typeof card.exposure === 'number'
+    && typeof card.maxExposure === 'number'
+    && card.exposure < card.maxExposure;
+}
+
 /** 打出照片牌:曝光 -1。非照片牌无变化。 */
 export function expendExposure(card: Card): void {
   if (card.type === CardType.Photo && typeof card.exposure === 'number') {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isOverexposed, expendExposure, develop } from '../src/exposure';
+import { isOverexposed, expendExposure, develop, isDevelopable } from '../src/exposure';
 import { captureCard } from '../src/capture';
 import { makeFadedEcho } from '../src/enemies/data';
 import { starterDeck } from '../src/cards/pool';
@@ -51,5 +51,31 @@ describe('曝光/显影系统', () => {
     const skill = starterDeck().find(c => c.id === 'defend')!;
     develop([skill]);
     expect(skill.exposure).toBeUndefined();
+  });
+});
+
+describe('isDevelopable 可显影判定', () => {
+  it('照片牌且曝光未满 → true', () => {
+    const c = photo(); c.exposure = 1;
+    expect(isDevelopable(c)).toBe(true);
+  });
+
+  it('照片牌满曝光 → false', () => {
+    expect(isDevelopable(photo())).toBe(false);
+  });
+
+  it('过曝照片牌(0 < max)→ true(可被 develop 恢复)', () => {
+    const c = photo(); c.exposure = 0;
+    expect(isDevelopable(c)).toBe(true);
+  });
+
+  it('非照片牌 → false', () => {
+    const skill = starterDeck().find(c => c.id === 'defend')!;
+    expect(isDevelopable(skill)).toBe(false);
+  });
+
+  it('照片牌 exposure 缺失 → false', () => {
+    const c = photo(); c.exposure = undefined;
+    expect(isDevelopable(c)).toBe(false);
   });
 });
