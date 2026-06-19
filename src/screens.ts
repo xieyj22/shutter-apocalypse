@@ -5,6 +5,7 @@ import { ALL_RELICS } from './relics';
 import { restartButton } from './render';
 import { captureCard, CAPTUREABLE_IDS } from './capture';
 import { isDevelopable } from './exposure';
+import { drawSprite, SPRITES } from './sprites';
 import { CardType, EffectType } from './cards/types';
 
 // ── 调色板(对齐 render.ts 末世暗调 + 琥珀/青高光) ──
@@ -187,11 +188,18 @@ export function drawMap(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(x, y, NODE_R, 0, Math.PI * 2); ctx.stroke();
 
-    // 图标
-    ctx.textAlign = 'center';
-    ctx.fillStyle = isReachable || isCurrent ? '#fff' : '#5a5a66';
-    ctx.font = '24px "Segoe UI Emoji", monospace';
-    ctx.fillText(nodeGlyph(n.type), x, y + 8);
+    // 图标(像素 sprite;不可达节点半透明保持「暗」信号;缺 sprite 回退 emoji)
+    const nodeSprite = SPRITES['node_' + n.type];
+    if (nodeSprite) {
+      ctx.globalAlpha = isReachable || isCurrent ? 1 : 0.35;
+      drawSprite(ctx, nodeSprite, x, y, 2);
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = isReachable || isCurrent ? '#fff' : '#5a5a66';
+      ctx.font = '24px "Segoe UI Emoji", monospace';
+      ctx.fillText(nodeGlyph(n.type), x, y + 8);
+    }
   }
   ctx.textAlign = 'left';
 }
