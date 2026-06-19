@@ -2,6 +2,7 @@ import { Card, CardType, EffectType, TargetType } from './cards/types';
 import { applyDamage } from './cards/effects';
 import { EnemyState } from './enemies/types';
 import { IntentType, intentForTurn } from './enemies/intent';
+import { isOverexposed, expendExposure } from './exposure';
 import { CombatPhase, CombatState, drawCards, shuffle } from './state';
 
 export interface PlayResult {
@@ -38,6 +39,7 @@ export function playCard(
   const card = state.hand[handIndex];
   if (!card) return { ok: false, reason: 'no card at index' };
   if (state.phase !== CombatPhase.PlayerTurn) return { ok: false, reason: 'not player turn' };
+  if (isOverexposed(card)) return { ok: false, reason: 'overexposed' };
   if (state.shutter < card.cost) return { ok: false, reason: 'not enough shutter' };
 
   // 目标校验在花快门之前:无效目标(越界/已死)不应静默扣费并让牌进弃牌堆。
@@ -68,10 +70,8 @@ export function playCard(
     }
   }
 
-  // 照片牌曝光 -1(Plan 3 启用照片牌后生效)
-  if (card.type === CardType.Photo && typeof card.exposure === 'number') {
-    card.exposure -= 1;
-  }
+  // 照片牌打出曝光 -1(过曝检查已在扣快门前完成)
+  expendExposure(card);
 
   // 从手牌移除并进弃牌堆(retain 牌回合结束时才留,打出后仍进弃牌堆)
   state.hand.splice(handIndex, 1);

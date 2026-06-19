@@ -3,7 +3,9 @@ import { startCombat, playCard, endTurn } from '../src/combat';
 import { starterDeck } from '../src/cards/pool';
 import { makeTarget } from '../src/enemies/types';
 import type { EnemyState } from '../src/enemies/types';
+import { makeFadedEcho } from '../src/enemies/data';
 import { IntentType } from '../src/enemies/intent';
+import { captureCard } from '../src/capture';
 import { Card, CardType, EffectType, Rarity, TargetType } from '../src/cards/types';
 import { CombatPhase } from '../src/state';
 
@@ -196,5 +198,26 @@ describe('敌人回合', () => {
     endTurn(s); // 回合2:Attack 4+3=7
     expect(s.playerHp).toBe(50 - 7);
     expect(s.enemies[0].charge).toBe(0);
+  });
+});
+
+describe('照片牌曝光', () => {
+  it('过曝照片牌打不出(不扣快门)', () => {
+    const photo = captureCard(makeFadedEcho())!;
+    photo.exposure = 0;
+    const s = startCombat(starterDeck(), [makeFadedEcho()]);
+    s.hand = [photo];
+    const r = playCard(s, 0, 0);
+    expect(r.ok).toBe(false);
+    expect(s.shutter).toBe(3);
+  });
+
+  it('打出照片牌曝光 -1', () => {
+    const photo = captureCard(makeFadedEcho())!;
+    const ev = photo.exposure!;
+    const s = startCombat(starterDeck(), [makeFadedEcho()]);
+    s.hand = [photo];
+    playCard(s, 0, 0);
+    expect(photo.exposure).toBe(ev - 1);
   });
 });
