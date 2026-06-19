@@ -10,23 +10,43 @@ export interface PlayResult {
   reason?: string;
 }
 
-/** 开局:洗牌、抽 5、快门 3。 */
-export function startCombat(deck: Card[], enemies: EnemyState[]): CombatState {
+/** startCombat 可选配置(Task B:让遗物加成在战斗里生效)。 */
+export interface CombatOpts {
+  maxShutter?: number;     // 默认 3
+  startDraw?: number;      // 默认 5
+  photoDamage?: number;    // 默认 0 → 写入 state.photoDamageBonus
+  turnEndBlock?: number;   // 默认 0 → 写入 state.turnEndBlockBonus
+  playerHp?: number;       // 默认 50
+  playerMaxHp?: number;    // 默认 50
+}
+
+/** 开局:洗牌、抽 startDraw、快门 maxShutter。 */
+export function startCombat(
+  deck: Card[],
+  enemies: EnemyState[],
+  opts: CombatOpts = {},
+): CombatState {
+  const maxShutter = opts.maxShutter ?? 3;
+  const startDraw = opts.startDraw ?? 5;
+  const playerHp = opts.playerHp ?? 50;
+  const playerMaxHp = opts.playerMaxHp ?? 50;
   const state: CombatState = {
     turn: 1,
-    playerHp: 50,
-    playerMaxHp: 50,
+    playerHp,
+    playerMaxHp,
     playerBlock: 0,
-    shutter: 3,
-    maxShutter: 3,
+    shutter: maxShutter,
+    maxShutter,
     drawPile: [...deck],
     hand: [],
     discardPile: [],
     enemies: enemies.map(e => ({ ...e })),
     phase: CombatPhase.PlayerTurn,
+    photoDamageBonus: opts.photoDamage ?? 0,
+    turnEndBlockBonus: opts.turnEndBlock ?? 0,
   };
   shuffle(state.drawPile);
-  drawCards(state, 5);
+  drawCards(state, startDraw);
   return state;
 }
 
@@ -55,7 +75,10 @@ export function playCard(
     switch (effect.type) {
       case EffectType.Damage: {
         const enemy = state.enemies[targetEnemyIndex];
-        if (enemy) applyDamage(enemy, effect.amount);
+        if (enemy) {
+          const bonus = card.type === CardType.Photo ? (state.photoDamageBonus ?? 0) : 0;
+          applyDamage(enemy, effect.amount + bonus);
+        }
         break;
       }
       case EffectType.Block:
@@ -93,6 +116,7 @@ export function endTurn(state: CombatState): void {
 
   // 2. 敌人回合:先清敌人上回合护盾,再按当前意图行动(此时玩家护盾仍有效)
   state.phase = CombatPhase.EnemyTurn;
+  state.playerBlock += state.turnEndBlockBonus ?? 0;
   for (const enemy of state.enemies) enemy.block = 0;
   for (const enemy of state.enemies) {
     if (enemy.hp > 0) executeIntent(state, enemy);

@@ -221,3 +221,60 @@ describe('照片牌曝光', () => {
     expect(photo.exposure).toBe(ev - 1);
   });
 });
+
+describe('combat opts (Task B)', () => {
+  it('传 opts 全字段生效', () => {
+    const deck = Array.from({ length: 12 }, strikeCard);
+    const s = startCombat(deck, [makeTarget()], {
+      maxShutter: 5,
+      startDraw: 7,
+      playerHp: 40,
+      playerMaxHp: 60,
+      photoDamage: 3,
+      turnEndBlock: 2,
+    });
+    expect(s.maxShutter).toBe(5);
+    expect(s.shutter).toBe(5);
+    expect(s.hand.length).toBe(7);
+    expect(s.playerHp).toBe(40);
+    expect(s.playerMaxHp).toBe(60);
+    expect(s.photoDamageBonus).toBe(3);
+    expect(s.turnEndBlockBonus).toBe(2);
+  });
+
+  it('回归:不传 opts → maxShutter=3 playerHp=50', () => {
+    const s = startCombat(starterDeck(), [makeTarget()]);
+    expect(s.maxShutter).toBe(3);
+    expect(s.playerHp).toBe(50);
+    expect(s.playerMaxHp).toBe(50);
+    expect(s.photoDamageBonus).toBe(0);
+    expect(s.turnEndBlockBonus).toBe(0);
+  });
+
+  it('照片牌受 photoDamageBonus 加成(8+3=11)', () => {
+    const photo = captureCard(makeFadedEcho())!;
+    const s = startCombat(starterDeck(), [makeFadedEcho()]);
+    s.photoDamageBonus = 3;
+    s.hand = [photo];
+    const hpBefore = s.enemies[0].hp;
+    playCard(s, 0, 0);
+    expect(s.enemies[0].hp).toBe(hpBefore - 11);
+  });
+
+  it('普通攻击牌不受 photoDamageBonus 影响(仍 6)', () => {
+    const s = startCombat(uniformDeck(strikeCard), [makeTarget()]);
+    s.photoDamageBonus = 3;
+    const idx = s.hand.findIndex(c => c.type === CardType.Attack);
+    const hpBefore = s.enemies[0].hp;
+    playCard(s, idx, 0);
+    expect(s.enemies[0].hp).toBe(hpBefore - 6);
+  });
+
+  it('turnEndBlock 护盾挡敌人攻击(5-2=3 净损血)', () => {
+    const s = startCombat(starterDeck(), [attackEnemy(5)]);
+    s.turnEndBlockBonus = 2;
+    const hpBefore = s.playerHp;
+    endTurn(s);
+    expect(s.playerHp).toBe(hpBefore - 3);
+  });
+});
