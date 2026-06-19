@@ -251,6 +251,14 @@ describe('combat opts (Task B)', () => {
     expect(s.turnEndBlockBonus).toBe(0);
   });
 
+  it('合法零值不被 || 兜底:maxShutter:0/startDraw:0/playerHp:0', () => {
+    const s = startCombat(starterDeck(), [makeTarget()], { maxShutter: 0, startDraw: 0, playerHp: 0 });
+    expect(s.maxShutter).toBe(0);
+    expect(s.shutter).toBe(0);
+    expect(s.playerHp).toBe(0);
+    expect(s.hand.length).toBe(0); // startDraw 0 → 抽 0 张
+  });
+
   it('照片牌受 photoDamageBonus 加成(8+3=11)', () => {
     const photo = captureCard(makeFadedEcho())!;
     const s = startCombat(starterDeck(), [makeFadedEcho()]);

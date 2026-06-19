@@ -76,7 +76,7 @@ export function playCard(
       case EffectType.Damage: {
         const enemy = state.enemies[targetEnemyIndex];
         if (enemy) {
-          const bonus = card.type === CardType.Photo ? (state.photoDamageBonus ?? 0) : 0;
+          const bonus = card.type === CardType.Photo ? state.photoDamageBonus : 0;
           applyDamage(enemy, effect.amount + bonus);
         }
         break;
@@ -116,7 +116,7 @@ export function endTurn(state: CombatState): void {
 
   // 2. 敌人回合:先清敌人上回合护盾,再按当前意图行动(此时玩家护盾仍有效)
   state.phase = CombatPhase.EnemyTurn;
-  state.playerBlock += state.turnEndBlockBonus ?? 0;
+  state.playerBlock += state.turnEndBlockBonus;
   for (const enemy of state.enemies) enemy.block = 0;
   for (const enemy of state.enemies) {
     if (enemy.hp > 0) executeIntent(state, enemy);

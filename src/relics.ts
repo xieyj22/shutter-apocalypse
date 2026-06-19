@@ -46,7 +46,15 @@ export function combatBonus(relics: Relic[]): CombatBonus {
       case 'startDraw': bonus.startDraw += r.effect.amount; break;
       case 'turnEndBlock': bonus.turnEndBlock += r.effect.amount; break;
       case 'photoDamage': bonus.photoDamage += r.effect.amount; break;
-      // victoryFilms/victoryHeal 不属于 CombatBonus,忽略。
+      // 战后 kind:走 victoryFilms()/victoryHeal() 单独聚合,此处显式 no-op。
+      case 'victoryFilms':
+      case 'victoryHeal':
+        break;
+      default: {
+        // 穷尽检查:新增 RelicEffect kind → 编译期报错,强制作者决策。
+        const _exhaustive: never = r.effect;
+        void _exhaustive;
+      }
     }
   }
   return bonus;

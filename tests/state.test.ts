@@ -16,6 +16,8 @@ function makeState(): CombatState {
     discardPile: [],
     enemies: [],
     phase: CombatPhase.PlayerTurn,
+    photoDamageBonus: 0,
+    turnEndBlockBonus: 0,
   };
 }
 

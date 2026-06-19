@@ -20,8 +20,8 @@ export interface CombatState {
   discardPile: Card[];
   enemies: EnemyState[];
   phase: CombatPhase;
-  photoDamageBonus?: number;     // 照片牌额外伤害(遗物 darkroom_loupe)
-  turnEndBlockBonus?: number;    // 回合结束额外护盾(遗物 vintage_tripod)
+  photoDamageBonus: number;      // 照片牌额外伤害(遗物 darkroom_loupe);startCombat 恒初始化
+  turnEndBlockBonus: number;     // 回合结束额外护盾(遗物 vintage_tripod);startCombat 恒初始化
 }
 
 /** Fisher-Yates 原地洗牌。 */
