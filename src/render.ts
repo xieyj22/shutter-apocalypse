@@ -84,7 +84,8 @@ export function render(
   drawPlayerPanel(ctx, canvas, state);
   drawEndTurnButton(ctx, canvas, state);
   drawHand(ctx, canvas, state, hoverIndex);
-  drawPhaseBanner(ctx, canvas, state);
+  // 注:战斗胜负遮罩由顶层 FSM 经 finishCombat → screens.drawRunEnd 处理,
+  // render() 在 Victory/Defeat 后不再被调用,故此处无 phase banner。
 }
 
 // ── 背景:渐变 + 暗角 + 扫描线 ─────────────────────────────
@@ -393,42 +394,7 @@ function colorByType(t: CardType): string {
   }
 }
 
-// ── 胜负遮罩 + 再来一局 ──────────────────────────────────
-function drawPhaseBanner(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, state: CombatState): void {
-  if (state.phase !== CombatPhase.Victory && state.phase !== CombatPhase.Defeat) return;
-  const won = state.phase === CombatPhase.Victory;
-  ctx.fillStyle = 'rgba(0,0,0,0.6)';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  const bw = 480, bh = 200;
-  const bx = canvas.width / 2 - bw / 2, by = canvas.height / 2 - bh / 2 - 40;
-  const g = ctx.createLinearGradient(bx, by, bx, by + bh);
-  g.addColorStop(0, won ? '#1c2a1a' : '#2a1414');
-  g.addColorStop(1, won ? '#0e160c' : '#160a0a');
-  ctx.fillStyle = g;
-  roundRect(ctx, bx, by, bw, bh, 16); ctx.fill();
-  ctx.strokeStyle = won ? '#5fe06a' : '#e25a5a'; ctx.lineWidth = 3;
-  roundRect(ctx, bx, by, bw, bh, 16); ctx.stroke();
-
-  ctx.textAlign = 'center';
-  ctx.fillStyle = won ? '#5fe06a' : '#e25a5a';
-  ctx.font = 'bold 44px monospace';
-  ctx.fillText(won ? '残影已定格' : '显影失败', canvas.width / 2, by + 70);
-  ctx.fillStyle = C.dim; ctx.font = '16px monospace';
-  ctx.fillText(won ? '敌人被永远封存进了底片' : '你的底片在光中褪色……', canvas.width / 2, by + 104);
-
-  // 再来一局按钮
-  const b = restartButton(canvas);
-  const bg = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
-  bg.addColorStop(0, '#4a4a8a'); bg.addColorStop(1, '#2e2e5a');
-  ctx.fillStyle = bg;
-  roundRect(ctx, b.x, b.y, b.w, b.h, 12); ctx.fill();
-  ctx.strokeStyle = '#a8c4ff'; ctx.lineWidth = 2;
-  roundRect(ctx, b.x, b.y, b.w, b.h, 12); ctx.stroke();
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 20px monospace';
-  ctx.fillText('再来一局 ↻', b.x + b.w / 2, b.y + b.h / 2 + 7);
-  ctx.textAlign = 'left';
-}
+// ── 胜负遮罩已移除:战斗胜负由顶层 FSM 经 finishCombat → screens.drawRunEnd 统一处理(render 在 Victory/Defeat 后不再被调用) ──
 
 // ── 几何工具 ─────────────────────────────────────────────
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
