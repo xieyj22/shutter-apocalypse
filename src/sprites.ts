@@ -5,7 +5,7 @@
  * Transparent cells are ' ' (space) or '.' (dot); both render nothing.
  *
  * Design rules (pixel-art-sprites skill):
- *   - 4-8 colors per sprite; shared foundation palette for cohesion.
+ *   - 4-8 colors per sprite; per-sprite hue-shifted dark outline (OUTLINE shared by cool sprites).
  *   - Unified top-left 45° light: highlights upper-left, shadows lower-right
  *     with cool (blue/purple) hue shift.
  *   - Hard edges, no anti-aliasing; uniform 1px dark outline (OUTLINE color).
@@ -16,34 +16,13 @@
  */
 
 // ---------------------------------------------------------------------------
-// Shared foundation palette (keeps the whole set visually consistent).
+// Shared outline rim. Cool/neutral sprites reuse OUTLINE directly; warm- or
+// red-hued sprites intentionally use their own hue-shifted dark outline
+// (per the pixel-art hue-shift rule — outline color hints at the subject's hue).
 // ---------------------------------------------------------------------------
 
-/** Shared darkest outline color (cool blue-purple), used as the 1px rim. */
+/** Darkest outline color (cool blue-purple) for neutral/cool sprites. */
 const OUTLINE = '#1a1a2e';
-/** Warm highlight, top-left facing the light. */
-const HIGHLIGHT = '#fff0c0';
-/** Cool mid-shadow for recessed areas. */
-const SHADOW_COOL = '#2a2a44';
-/** Neutral light gray for silhouettes / metallic reads. */
-const NEUTRAL_HI = '#c0c4d0';
-/** Neutral mid gray. */
-const NEUTRAL_MID = '#7b8190';
-/** Neutral dark gray. */
-const NEUTRAL_LO = '#3a3a48';
-/** Background-tinted near-black (same family as bg0 #0a0a14). */
-const NEAR_BLACK = '#0e0e18';
-
-// Re-export foundation colors so T2/T3 can reuse them for borders/accents.
-export const FOUNDATION = {
-  OUTLINE,
-  HIGHLIGHT,
-  SHADOW_COOL,
-  NEUTRAL_HI,
-  NEUTRAL_MID,
-  NEUTRAL_LO,
-  NEAR_BLACK,
-} as const;
 
 export type Palette = Record<string, string | null>;
 
@@ -175,8 +154,8 @@ const enemy_overexposed_titan: Sprite = {
   },
   grid: [
     '....gggggggg....',
-    '...ghhhhhhhh g..',
-    '..ghhmmmmmmhh g.',
+    '...ghhhhhhhhgg..',
+    '..ghhmmmmmmhhgg.',
     '..ghhmmmmmmhhg..',
     '.ghhmsmmssmmhgg.',
     '.ghhmseeesmmhgg.',
@@ -516,22 +495,21 @@ const node_event: Sprite = {
     d: '#106018',
     m: '#5fe06a', // matches C.event
     h: '#a0ffa0',
-    g: '#e0ffe0',
   },
   grid: [
     '..............',
-    '....hhhh......',
-    '...hmmmmh.....',
-    '..hmmdmmhh....',
-    '..hmmdmdmh....',
-    '..hmmmddmh....',
-    '..hmddmmmh....',
-    '..hmdmmddmh...',
-    '..hmmdmmmmh...',
-    '..hmmddmmmh...',
-    '..hmddmmmmh...',
-    '...hmmmmmh....',
-    '....hhhh......',
+    '....hhhhhh....',
+    '...hmmmmmmh...',
+    '..hmddddddmh..',
+    '..........mh..',
+    '.........mh...',
+    '........hh....',
+    '.......mh.....',
+    '......m.......',
+    '..............',
+    '......mmm.....',
+    '......ooo.....',
+    '..............',
     '..............',
   ],
 };
