@@ -2,6 +2,7 @@ import { CombatState, CombatPhase } from './state';
 import { Card, CardType } from './cards/types';
 import { Intent, IntentType } from './enemies/intent';
 import { isOverexposed } from './exposure';
+import { drawSprite, SPRITES } from './sprites';
 
 export const CARD_W = 130;
 export const CARD_H = 182;
@@ -135,11 +136,19 @@ function drawEnemies(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, s
     roundRect(ctx, x - w / 2, y - h / 2, w, h, 12);
     ctx.stroke();
 
-    // 敌人符号(简化立绘:中央大字符号)
-    ctx.textAlign = 'center';
-    ctx.fillStyle = dead ? '#444' : '#c9a';
-    ctx.font = '46px "Segoe UI Emoji", monospace';
-    ctx.fillText(enemyGlyph(e.id), x, y + 8);
+    // 敌人符号(像素 sprite 立绘;dead 不画 sprite,保留褪色灰框即可)
+    const enemySprite = SPRITES['enemy_' + e.id];
+    if (!dead) {
+      if (enemySprite) {
+        drawSprite(ctx, enemySprite, x, y, 6); // 16×16 → 96×96,几何居中
+      } else {
+        // fallback:未知敌人沿用 emoji 立绘
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#c9a';
+        ctx.font = '46px "Segoe UI Emoji", monospace';
+        ctx.fillText(enemyGlyph(e.id), x, y + 8);
+      }
+    }
 
     // 名字
     ctx.fillStyle = dead ? '#555' : C.ink;
@@ -206,10 +215,16 @@ function drawIntent(ctx: CanvasRenderingContext2D, intent: Intent, x: number, y:
   ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = color; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.stroke();
-  ctx.textAlign = 'center';
-  ctx.fillStyle = color;
-  ctx.font = '22px "Segoe UI Emoji", monospace';
-  ctx.fillText(icon, x, y + 7);
+  // 中央图标:优先像素 sprite(12×12 → 24×24,几何居中),fallback 沿用 emoji
+  const intentSprite = SPRITES['intent_' + intent.type];
+  if (intentSprite) {
+    drawSprite(ctx, intentSprite, x, y, 2);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = color;
+    ctx.font = '22px "Segoe UI Emoji", monospace';
+    ctx.fillText(icon, x, y + 7);
+  }
   if (label) {
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 14px monospace';
@@ -329,10 +344,16 @@ function drawCard(ctx: CanvasRenderingContext2D, x: number, y: number, card: Car
   ctx.fillStyle = '#1a1208'; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'center';
   ctx.fillText(String(card.cost), cx, cy + 6);
 
-  // 中央类型符号
-  ctx.fillStyle = playable ? accent : '#555';
-  ctx.font = '40px "Segoe UI Emoji", monospace';
-  ctx.fillText(typeGlyph(card.type), x + CARD_W / 2 + 16, y + 78);
+  // 中央类型符号:优先像素 sprite(12×12 → 48×48,几何居中),fallback 沿用 emoji
+  const typeSprite = SPRITES['type_' + card.type];
+  if (typeSprite) {
+    drawSprite(ctx, typeSprite, x + CARD_W / 2, y + 78, 4);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = playable ? accent : '#555';
+    ctx.font = '40px "Segoe UI Emoji", monospace';
+    ctx.fillText(typeGlyph(card.type), x + CARD_W / 2 + 16, y + 78);
+  }
 
   // 卡名
   ctx.fillStyle = playable ? C.ink : '#777';
