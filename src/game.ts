@@ -9,10 +9,13 @@ import {
 } from './render';
 import { createFx, updateFx, drawFx, spawnFloat, spawnShake, spawnFlash, shakeOffset } from './fx';
 import type { FxState } from './fx';
+import { createAudio, loadSettings } from './audio';
+import type { AudioEngine } from './audio';
 import {
   drawMap, hitTestMap, drawReward, hitTestReward,
   drawCampfire, hitTestCampfire, drawShop, hitTestShop,
   drawEvent, hitTestEvent, drawRunEnd, SHOP_RELIC_COST,
+  drawPrologueOverlay, hitTestPrologueButton, drawBossIntroBanner,
 } from './screens';
 
 function toCanvasCoords(canvas: HTMLCanvasElement, clientX: number, clientY: number): [number, number] {
@@ -27,12 +30,18 @@ function isCombatPhase(run: RunState): boolean {
   return run.phase === RunPhase.Combat;
 }
 
+/** 读取 run.phase 为完整联合类型(独立函数避免 switch case 窄化比较)。 */
+function runPhaseOf(run: RunState): RunPhase {
+  return run.phase;
+}
+
 export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
   // 顶层 FSM:run.phase 驱动渲染 + 点击分发。战斗状态生命周期绑定在 run.combat。
   let run: RunState = newRun();
   let hoverIndex = -1;
   let selectedEnemy = 0;
   const fx: FxState = createFx();
+  const audio: AudioEngine = createAudio({ settings: loadSettings() });
 
   function resetRun(): void {
     run = newRun();
@@ -41,12 +50,17 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     fx.floats = [];
     fx.shake = 0;
     fx.flash = 0;
+    audio.setBgmPhase('map');
   }
 
   /** 战斗中打出手牌第 idx 张:自动选活敌 + Juice 飘字/震屏/红闪。 */
   function doPlayCard(idx: number): void {
     const state = run.combat;
     if (!state) return;
+    // Boss 登场横幅:玩家首次行动时消失
+    if (run.combat && run.nodeId === run.map.boss.id && !run.bossIntroShown) {
+      run.bossIntroShown = true;
+    }
     const card = state.hand[idx];
     if (!card) return;
     let target = selectedEnemy;
@@ -60,8 +74,9 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     const blockBefore = state.playerBlock;
     const r = playCard(state, idx, target);
     if (!r.ok) return;
+    audio.playSfx('shutter');
 
-    // Juice:伤害飘字 + 震屏 + 红闪
+    // Juice:伤害飘字 + 震屏 + 红闪 + 音效
     if (state.enemies[target]) {
       const dmg = enemyHpBefore - state.enemies[target].hp;
       if (dmg > 0) {
@@ -69,11 +84,14 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         spawnFloat(fx, tp.x, tp.y - 30, `-${dmg}`, '#ff7a6a', 30);
         spawnShake(fx, 6);
         spawnFlash(fx, '#ff3030', 0.22);
+        audio.playSfx('hit_enemy');
+        if (state.enemies[target].hp <= 0) audio.playSfx('enemy_death');
       }
     }
     const blockGain = state.playerBlock - blockBefore;
     if (blockGain > 0) {
       spawnFloat(fx, 235, canvas.height - 70, `+${blockGain} 🛡`, '#5ac8ff', 22);
+      audio.playSfx('block');
     }
     checkCombatEnd();
   }
@@ -82,6 +100,10 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
   function doEndTurn(): void {
     const state = run.combat;
     if (!state) return;
+    // Boss 登场横幅:玩家首次行动(结束回合)时消失
+    if (run.combat && run.nodeId === run.map.boss.id && !run.bossIntroShown) {
+      run.bossIntroShown = true;
+    }
     const hpBefore = state.playerHp;
     endTurn(state);
     const dmg = hpBefore - state.playerHp;
@@ -89,6 +111,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
       spawnFloat(fx, 235, canvas.height - 120, `-${dmg}`, '#ff5050', 32);
       spawnShake(fx, 10);
       spawnFlash(fx, '#ff0000', 0.4);
+      audio.playSfx('hit_player');
     }
     checkCombatEnd();
   }
@@ -98,19 +121,37 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     const c = run.combat;
     if (c && (c.phase === CombatPhase.Victory || c.phase === CombatPhase.Defeat)) {
       finishCombat(run);
+      if (run.phase === RunPhase.Victory) { audio.playSfx('victory'); audio.setBgmPhase('none'); }
+      else if (run.phase === RunPhase.Defeat) { audio.playSfx('defeat'); audio.setBgmPhase('none'); }
+      else if (run.phase === RunPhase.Reward) { audio.setBgmPhase('none'); }
     }
   }
 
   // ── 点击分发 ─────────────────────────────────────────────
   canvas.addEventListener('click', (ev) => {
     const [mx, my] = toCanvasCoords(canvas, ev.clientX, ev.clientY);
+    audio.unlock();
     switch (run.phase) {
       case RunPhase.Map: {
+        // 序章未关闭时:只响应「继续」按钮,不让点节点
+        if (!run.seenPrologue) {
+          if (hitTestPrologueButton(canvas, mx, my)) {
+            run.seenPrologue = true;
+            audio.playSfx('click');
+          }
+          return;
+        }
         const id = hitTestMap(run, canvas, mx, my);
         if (id) {
+          audio.playSfx('map_select');
           enterNode(run, id);
           // enterNode 可能把 phase 切到 Combat(战斗节点);重置选中目标。
-          if (isCombatPhase(run)) selectedEnemy = 0;
+          // 经 runPhaseOf 取值避免 switch case 窄化(否则 TS 认为 phase 只能是 Map)。
+          const phase = runPhaseOf(run);
+          if (isCombatPhase(run)) { selectedEnemy = 0; audio.setBgmPhase('combat'); }
+          else if (phase === RunPhase.Campfire) audio.setBgmPhase('campfire');
+          else if (phase === RunPhase.Shop) audio.setBgmPhase('shop');
+          else if (phase === RunPhase.Event) audio.setBgmPhase('event');
         }
         break;
       }
@@ -121,6 +162,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         if (state.phase !== CombatPhase.PlayerTurn) return;
         const b = endTurnButton(canvas);
         if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+          audio.playSfx('click');
           doEndTurn();
           return;
         }
@@ -136,14 +178,14 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
       case RunPhase.Reward: {
         const h = hitTestReward(canvas, run, mx, my);
         if (!h) break;
-        if (h.kind === 'capture') captureChoice(run, h.index);
+        if (h.kind === 'capture') { captureChoice(run, h.index); audio.playSfx('capture'); }
         else skipCapture(run);
         break;
       }
       case RunPhase.Campfire: {
         const a = hitTestCampfire(canvas, mx, my);
-        if (a === 'develop') campfireDevelop(run);
-        else if (a === 'rest') campfireRest(run);
+        if (a === 'develop') { campfireDevelop(run); audio.playSfx('develop'); }
+        else if (a === 'rest') { campfireRest(run); audio.playSfx('rest'); }
         break;
       }
       case RunPhase.Shop: {
@@ -154,6 +196,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
           if (offer && run.films >= SHOP_RELIC_COST) {
             run.films -= SHOP_RELIC_COST;
             run.relics.push(offer);
+            audio.playSfx('shop_buy');
           }
         } else {
           run.phase = RunPhase.Map;
@@ -161,21 +204,22 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         break;
       }
       case RunPhase.Event: {
-        const h = hitTestEvent(canvas, mx, my);
-        if (!h) break;
-        if (h.kind === 'accept') {
-          run.hp = Math.max(1, run.hp - 8);
-          run.films += 20;
-          run.phase = RunPhase.Map;
-        } else {
-          run.phase = RunPhase.Map;
+        const i = hitTestEvent(canvas, run, mx, my);
+        if (i === null) break;
+        audio.playSfx('event');
+        if (run.currentEvent && run.currentEvent.choices[i]) {
+          // apply 只改数据;phase 由这里在 apply 后设
+          run.currentEvent.choices[i].apply(run);
         }
+        run.currentEvent = null;
+        run.phase = RunPhase.Map;
         break;
       }
       case RunPhase.Victory:
       case RunPhase.Defeat: {
         const rb = restartButton(canvas);
         if (mx >= rb.x && mx <= rb.x + rb.w && my >= rb.y && my <= rb.y + rb.h) {
+          audio.playSfx('click');
           resetRun();
         }
         break;
@@ -206,11 +250,23 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     ctx.translate(off.x, off.y);
 
     if (run.phase === RunPhase.Combat && run.combat) {
+      const c = run.combat;
+      const lowHp = 1 - c.playerHp / c.playerMaxHp;
+      const bossBoost = run.nodeId === run.map.boss.id ? 0.3 : 0;
+      audio.setTension(Math.min(1, lowHp + bossBoost));
       render(ctx, canvas, run.combat, hoverIndex, selectedEnemy);
       drawFx(ctx, fx, canvas);
+      // Boss 登场横幅:仅在 Boss 战斗中且尚未显示过时叠加
+      if (run.nodeId === run.map.boss.id && run.combat && !run.bossIntroShown) {
+        drawBossIntroBanner(ctx, canvas);
+      }
     } else {
       switch (run.phase) {
-        case RunPhase.Map: drawMap(ctx, canvas, run); break;
+        case RunPhase.Map:
+          drawMap(ctx, canvas, run);
+          // 序章覆盖层:首次进 Map 且未展示时叠加
+          if (!run.seenPrologue) drawPrologueOverlay(ctx, canvas);
+          break;
         case RunPhase.Reward: drawReward(ctx, canvas, run); break;
         case RunPhase.Campfire: drawCampfire(ctx, canvas, run); break;
         case RunPhase.Shop: drawShop(ctx, canvas, run); break;

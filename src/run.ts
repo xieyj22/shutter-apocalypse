@@ -4,6 +4,7 @@ import { CombatState } from './state';
 import { MapGraph, generateMap } from './map';
 import { Relic } from './relics';
 import { starterDeck } from './cards/pool';
+import type { EventDef } from './story';
 
 /** 单局爬塔的顶层阶段。 */
 export enum RunPhase {
@@ -32,6 +33,15 @@ export interface RunState {
   phase: RunPhase;
   combat: CombatState | null;
   lastEnemies: EnemyState[] | null;
+  // ── 叙事接线(T4b)字段:全部可选,向后兼容 ──
+  /** 序章是否已展示(首次进 Map 显一次)。 */
+  seenPrologue?: boolean;
+  /** 当前事件屏的事件(进 Event 时 pick)。 */
+  currentEvent?: EventDef | null;
+  /** 当前篝火屏的独白(进 Campfire 时 pick)。 */
+  campfireLineShown?: string | null;
+  /** Boss 战登场台词是否已显示(玩家首次行动时置 true)。 */
+  bossIntroShown?: boolean;
 }
 
 export const START_HP = 50;
@@ -50,5 +60,9 @@ export function newRun(rng: () => number = Math.random): RunState {
     phase: RunPhase.Map,
     combat: null,
     lastEnemies: null,
+    seenPrologue: false,
+    currentEvent: null,
+    campfireLineShown: null,
+    bossIntroShown: false,
   };
 }

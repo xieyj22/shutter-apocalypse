@@ -7,6 +7,7 @@ import { captureCard } from './capture';
 import { develop } from './exposure';
 import { CombatPhase } from './state';
 import type { EnemyState } from './enemies/types';
+import { pickEvent, pickCampfireLine } from './story';
 
 /** 玩家在地图点击某节点 → 进入该节点(按类型切 phase / 起战斗)。 */
 export function enterNode(run: RunState, nodeId: string): void {
@@ -22,14 +23,17 @@ export function enterNode(run: RunState, nodeId: string): void {
       break;
     case NodeType.Boss:
       beginCombat(run, [makeDarkroomTyrant()]);
+      run.bossIntroShown = false; // 进 Boss 战重置,让登场台词重新显
       break;
     case NodeType.Campfire:
+      run.campfireLineShown = pickCampfireLine(); // 挑一句篝火独白
       run.phase = RunPhase.Campfire;
       break;
     case NodeType.Shop:
       run.phase = RunPhase.Shop;
       break;
     case NodeType.Event:
+      run.currentEvent = pickEvent(); // 从事件池抽一个事件
       run.phase = RunPhase.Event;
       break;
   }
