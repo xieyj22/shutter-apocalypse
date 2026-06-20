@@ -10,7 +10,8 @@ import {
 import { createFx, updateFx, drawFx, spawnFloat, spawnShake, spawnFlash, shakeOffset } from './fx';
 import type { FxState } from './fx';
 import { createAudio, loadSettings } from './audio';
-import type { AudioEngine } from './audio';
+import type { AudioEngine, BgmPhase } from './audio';
+import { saveRun, loadRun, clearRun } from './save';
 import {
   drawMap, hitTestMap, drawReward, hitTestReward,
   drawCampfire, hitTestCampfire, drawShop, hitTestShop,
@@ -31,14 +32,24 @@ function isCombatPhase(run: RunState): boolean {
   return run.phase === RunPhase.Combat;
 }
 
-/** 读取 run.phase 为完整联合类型(独立函数避免 switch case 窄化比较)。 */
-function runPhaseOf(run: RunState): RunPhase {
-  return run.phase;
+/** run.phase → BGM 床相位。frame 每帧据此幂等 setBgmPhase(自愈 resume)。Record 强制穷尽(新增 RunPhase 编译期报错)。 */
+const BGM_BY_PHASE: Record<RunPhase, BgmPhase> = {
+  [RunPhase.Map]: 'map',
+  [RunPhase.Combat]: 'combat',
+  [RunPhase.Reward]: 'none',
+  [RunPhase.Campfire]: 'campfire',
+  [RunPhase.Shop]: 'shop',
+  [RunPhase.Event]: 'event',
+  [RunPhase.Victory]: 'none',
+  [RunPhase.Defeat]: 'none',
+};
+function bgmPhaseFor(phase: RunPhase): BgmPhase {
+  return BGM_BY_PHASE[phase];
 }
 
 export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
   // 顶层 FSM:run.phase 驱动渲染 + 点击分发。战斗状态生命周期绑定在 run.combat。
-  let run: RunState = newRun();
+  let run: RunState = loadRun() ?? newRun();
   let hoverIndex = -1;
   let selectedEnemy = 0;
   const fx: FxState = createFx();
@@ -52,7 +63,12 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     fx.floats = [];
     fx.shake = 0;
     fx.flash = 0;
-    audio.setBgmPhase('map');
+    commit();
+  }
+
+  /** 自动存档:非终态才写 localStorage。每次 run 变动后调。 */
+  function commit(): void {
+    if (run.phase !== RunPhase.Victory && run.phase !== RunPhase.Defeat) saveRun(run);
   }
 
   /** 战斗中打出手牌第 idx 张:自动选活敌 + Juice 飘字/震屏/红闪。 */
@@ -96,6 +112,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
       audio.playSfx('block');
     }
     checkCombatEnd();
+    commit();
   }
 
   /** 战斗中结束回合:敌人行动 + 受击飘字。 */
@@ -116,6 +133,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
       audio.playSfx('hit_player');
     }
     checkCombatEnd();
+    commit();
   }
 
   /** 战斗胜负结算:把 CombatPhase 切到 Reward/Victory/Defeat。 */
@@ -123,9 +141,9 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     const c = run.combat;
     if (c && (c.phase === CombatPhase.Victory || c.phase === CombatPhase.Defeat)) {
       finishCombat(run);
-      if (run.phase === RunPhase.Victory) { audio.playSfx('victory'); audio.setBgmPhase('none'); }
-      else if (run.phase === RunPhase.Defeat) { audio.playSfx('defeat'); audio.setBgmPhase('none'); }
-      else if (run.phase === RunPhase.Reward) { audio.setBgmPhase('none'); }
+      // BGM 由 frame() 帧驱动按 run.phase 设;终态清档(不再恢复)。
+      if (run.phase === RunPhase.Victory) { audio.playSfx('victory'); clearRun(); }
+      else if (run.phase === RunPhase.Defeat) { audio.playSfx('defeat'); clearRun(); }
     }
   }
 
@@ -137,6 +155,9 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     if (settingsOpen) {
       const hit = hitTestSettings(canvas, mx, my);
       if (hit === 'close') {
+        settingsOpen = false;
+      } else if (hit === 'abandon') {
+        resetRun();
         settingsOpen = false;
       } else if (hit === 'mute') {
         audio.setMuted(!audio.getSettings().muted);
@@ -160,13 +181,8 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         if (id) {
           audio.playSfx('map_select');
           enterNode(run, id);
-          // enterNode 可能把 phase 切到 Combat(战斗节点);重置选中目标。
-          // 经 runPhaseOf 取值避免 switch case 窄化(否则 TS 认为 phase 只能是 Map)。
-          const phase = runPhaseOf(run);
-          if (isCombatPhase(run)) { selectedEnemy = 0; audio.setBgmPhase('combat'); }
-          else if (phase === RunPhase.Campfire) audio.setBgmPhase('campfire');
-          else if (phase === RunPhase.Shop) audio.setBgmPhase('shop');
-          else if (phase === RunPhase.Event) audio.setBgmPhase('event');
+          if (isCombatPhase(run)) selectedEnemy = 0;
+          commit();
         }
         break;
       }
@@ -195,12 +211,14 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         if (!h) break;
         if (h.kind === 'capture') { captureChoice(run, h.index); audio.playSfx('capture'); }
         else skipCapture(run);
+        commit();
         break;
       }
       case RunPhase.Campfire: {
         const a = hitTestCampfire(canvas, mx, my);
         if (a === 'develop') { campfireDevelop(run); audio.playSfx('develop'); }
         else if (a === 'rest') { campfireRest(run); audio.playSfx('rest'); }
+        commit();
         break;
       }
       case RunPhase.Shop: {
@@ -216,6 +234,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         } else {
           run.phase = RunPhase.Map;
         }
+        commit();
         break;
       }
       case RunPhase.Event: {
@@ -228,6 +247,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         }
         run.currentEvent = null;
         run.phase = RunPhase.Map;
+        commit();
         break;
       }
       case RunPhase.Victory:
@@ -265,6 +285,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     updateFx(fx, dt);
+    audio.setBgmPhase(bgmPhaseFor(run.phase));
     const off = shakeOffset(fx);
     ctx.save();
     ctx.translate(off.x, off.y);
