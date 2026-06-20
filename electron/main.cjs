@@ -1,5 +1,5 @@
 // Electron 主进程:dev 载 vite dev server(localhost:5173),prod 载 dist/index.html。
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, Menu } = require('electron');
 const path = require('path');
 
 function createWindow() {
@@ -19,6 +19,7 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null); // 去掉默认 File/Edit/View 菜单栏
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
