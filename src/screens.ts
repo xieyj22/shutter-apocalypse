@@ -8,6 +8,7 @@ import { isDevelopable } from './exposure';
 import { drawSprite, SPRITES } from './sprites';
 import { CardType, EffectType } from './cards/types';
 import { PROLOGUE, BOSS_INTRO, VICTORY_EPILOGUE, DEFEAT_EPILOGUE } from './story';
+import type { AudioSettings } from './audio';
 
 // ── 调色板(对齐 render.ts 末世暗调 + 琥珀/青高光) ──
 const C = {
@@ -654,4 +655,102 @@ export function drawBossIntroBanner(ctx: CanvasRenderingContext2D, canvas: HTMLC
   ctx.font = '13px monospace';
   ctx.fillText('打出一张牌或结束回合,继续……', bx + bw / 2, by + bh - 18);
   ctx.textAlign = 'left';
+}
+
+// ── 设置覆盖层(音频 volume/mute;engine 即仓库,这里只画 + 命中)──
+
+export interface SettingsLayout {
+  panel: { x: number; y: number; w: number; h: number };
+  slider: { x: number; y: number; w: number; h: number };
+  mute: { x: number; y: number; w: number; h: number };
+  close: { x: number; y: number; w: number; h: number };
+}
+
+/** 面板几何(基于 canvas 尺寸,居中)。 */
+export function settingsLayout(canvas: HTMLCanvasElement): SettingsLayout {
+  const cw = canvas.width;
+  const ch = canvas.height;
+  const pw = 480;
+  const ph = 280;
+  const px = Math.round((cw - pw) / 2);
+  const py = Math.round((ch - ph) / 2);
+  return {
+    panel: { x: px, y: py, w: pw, h: ph },
+    slider: { x: px + 40, y: py + 120, w: pw - 80, h: 24 },
+    mute: { x: px + 40, y: py + 180, w: 40, h: 40 },
+    close: { x: px + pw - 56, y: py + 16, w: 40, h: 40 },
+  };
+}
+
+function inRect(mx: number, my: number, r: { x: number; y: number; w: number; h: number }): boolean {
+  return mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
+}
+
+/** 把滑条上的点击 x 映射为 0..1 音量(clamp 到滑条范围;sliderW<=0 防 0 除)。 */
+export function volumeFromX(mx: number, sliderX: number, sliderW: number): number {
+  if (sliderW <= 0) return 0;
+  return Math.min(1, Math.max(0, (mx - sliderX) / sliderW));
+}
+
+/** 暗背(0.6)+ 面板 + 音量滑条(轨道/填充/旋钮)+ 静音开关 + 关闭提示。 */
+export function drawSettings(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, s: AudioSettings): void {
+  const lay = settingsLayout(canvas);
+  // 暗背
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // 面板
+  ctx.fillStyle = C.bg1;
+  roundRect(ctx, lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h, 16); ctx.fill();
+  ctx.strokeStyle = C.amberDark; ctx.lineWidth = 2;
+  roundRect(ctx, lay.panel.x, lay.panel.y, lay.panel.w, lay.panel.h, 16); ctx.stroke();
+  // 标题
+  ctx.fillStyle = C.amber; ctx.font = 'bold 26px monospace'; ctx.textAlign = 'left';
+  ctx.fillText('设置 / Settings', lay.panel.x + 40, lay.panel.y + 56);
+  // 音量标签
+  ctx.fillStyle = C.ink; ctx.font = '16px monospace';
+  ctx.fillText(`主音量  ${Math.round(s.volume * 100)}%`, lay.slider.x, lay.slider.y - 12);
+  // 滑条轨道
+  ctx.fillStyle = C.bg0;
+  roundRect(ctx, lay.slider.x, lay.slider.y, lay.slider.w, lay.slider.h, 8); ctx.fill();
+  // 滑条填充
+  const fillW = Math.max(0, lay.slider.w * s.volume);
+  ctx.fillStyle = C.cyan;
+  roundRect(ctx, lay.slider.x, lay.slider.y, fillW, lay.slider.h, 8); ctx.fill();
+  // 旋钮
+  ctx.beginPath();
+  ctx.arc(lay.slider.x + fillW, lay.slider.y + lay.slider.h / 2, lay.slider.h / 2 + 4, 0, Math.PI * 2);
+  ctx.fillStyle = C.ink; ctx.fill();
+  // 静音开关
+  ctx.fillStyle = s.muted ? C.blood : C.bg0;
+  roundRect(ctx, lay.mute.x, lay.mute.y, lay.mute.w, lay.mute.h, 8); ctx.fill();
+  ctx.strokeStyle = C.dim; ctx.lineWidth = 2;
+  roundRect(ctx, lay.mute.x, lay.mute.y, lay.mute.w, lay.mute.h, 8); ctx.stroke();
+  if (s.muted) {
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(lay.mute.x + 10, lay.mute.y + 20);
+    ctx.lineTo(lay.mute.x + 30, lay.mute.y + 20);
+    ctx.stroke();
+  }
+  ctx.fillStyle = C.ink; ctx.font = '16px monospace'; ctx.textAlign = 'left';
+  ctx.fillText(s.muted ? '静音 ON' : '静音 OFF', lay.mute.x + lay.mute.w + 16, lay.mute.y + 26);
+  // 关闭提示
+  ctx.fillStyle = C.dim; ctx.font = '14px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('Esc / 点外部:关闭', lay.panel.x + lay.panel.w / 2, lay.panel.y + lay.panel.h - 20);
+  // 复位画笔状态(与既有绘制函数的复位惯例一致)
+  ctx.textAlign = 'left'; ctx.lineCap = 'butt'; ctx.lineWidth = 1;
+}
+
+/**
+ * 命中:'volume'|'mute'|'close'|null。
+ * - 'close' = 关闭按钮 或 点在面板外(两者都关)。
+ * - null = 面板内空白(无操作,不关)。
+ */
+export function hitTestSettings(canvas: HTMLCanvasElement, mx: number, my: number): 'volume' | 'mute' | 'close' | null {
+  const lay = settingsLayout(canvas);
+  if (!inRect(mx, my, lay.panel)) return 'close';
+  if (inRect(mx, my, lay.close)) return 'close';
+  if (inRect(mx, my, lay.slider)) return 'volume';
+  if (inRect(mx, my, lay.mute)) return 'mute';
+  return null;
 }

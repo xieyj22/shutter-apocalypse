@@ -16,6 +16,7 @@ import {
   drawCampfire, hitTestCampfire, drawShop, hitTestShop,
   drawEvent, hitTestEvent, drawRunEnd, SHOP_RELIC_COST,
   drawPrologueOverlay, hitTestPrologueButton, drawBossIntroBanner,
+  drawSettings, hitTestSettings, settingsLayout, volumeFromX,
 } from './screens';
 
 function toCanvasCoords(canvas: HTMLCanvasElement, clientX: number, clientY: number): [number, number] {
@@ -42,6 +43,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
   let selectedEnemy = 0;
   const fx: FxState = createFx();
   const audio: AudioEngine = createAudio({ settings: loadSettings() });
+  let settingsOpen = false;
 
   function resetRun(): void {
     run = newRun();
@@ -131,6 +133,19 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
   canvas.addEventListener('click', (ev) => {
     const [mx, my] = toCanvasCoords(canvas, ev.clientX, ev.clientY);
     audio.unlock();
+    // 设置覆盖层开启时:模态接管 click(屏蔽正常相位输入)
+    if (settingsOpen) {
+      const hit = hitTestSettings(canvas, mx, my);
+      if (hit === 'close') {
+        settingsOpen = false;
+      } else if (hit === 'mute') {
+        audio.setMuted(!audio.getSettings().muted);
+      } else if (hit === 'volume') {
+        const lay = settingsLayout(canvas);
+        audio.setVolume(volumeFromX(mx, lay.slider.x, lay.slider.w));
+      }
+      return;
+    }
     switch (run.phase) {
       case RunPhase.Map: {
         // 序章未关闭时:只响应「继续」按钮,不让点节点
@@ -239,6 +254,11 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     }
   });
 
+  // ── Esc:切换设置覆盖层(canvas 默认无焦点,挂 window)──
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') settingsOpen = !settingsOpen;
+  });
+
   // ── rAF:dt / fx / 按 phase 渲染 ─────────────────────────
   let last = performance.now();
   function frame(now: number): void {
@@ -278,6 +298,9 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
     }
 
     ctx.restore();
+    if (settingsOpen) {
+      drawSettings(ctx, canvas, audio.getSettings());
+    }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
