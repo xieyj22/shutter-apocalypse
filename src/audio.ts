@@ -282,9 +282,15 @@ class AudioEngineImpl implements AudioEngine {
     this.bed = makeBed(this.ctx, this.master, phase);
   }
 
-  setTension(_t: number): void {
-    // Task 4 实现(作用于战斗床)。
+  setTension(t: number): void {
+    if (!this.ctx || !this.bed || this.bed.phase !== 'combat') return;
+    const tt = Math.min(1, Math.max(0, t));
+    if (this.bed.lfo) this.bed.lfo.frequency.value = 0.5 + tt * 1.5;     // 0.5 → 2.0 Hz
+    if (this.bed.filter) this.bed.filter.frequency.value = 800 - tt * 600; // 800 → 200 Hz
   }
+
+  /** 仅测试用:暴露当前床。 */
+  __bedForTest(): BgmBed | null { return this.bed; }
 
   setVolume(v: number): void {
     this.settings.volume = clamp01(v);

@@ -155,3 +155,25 @@ describe('BGM 床管理', () => {
     expect(() => a.setBgmPhase('map')).not.toThrow();
   });
 });
+
+describe('张力缩放', () => {
+  it('张力 0 → LFO 慢/cutoff 高;张力 1 → LFO 快/cutoff 低', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx }); a.unlock();
+    a.setBgmPhase('combat');
+    const bed = (a as any).__bedForTest();   // 仅测试用 getter(Step 3 加)
+    expect(bed).toBeTruthy();
+    a.setTension(0);
+    const lfoLo = bed.lfo.frequency.value, cutLo = bed.filter.frequency.value;
+    a.setTension(1);
+    const lfoHi = bed.lfo.frequency.value, cutHi = bed.filter.frequency.value;
+    expect(lfoHi).toBeGreaterThan(lfoLo);   // 危险 → 脉冲更快
+    expect(cutHi).toBeLessThan(cutLo);      // 危险 → 更闷
+  });
+  it('非战斗态 setTension 不抛、无效', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx }); a.unlock();
+    a.setBgmPhase('campfire');
+    expect(() => a.setTension(0.8)).not.toThrow();
+  });
+});
