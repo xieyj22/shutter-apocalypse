@@ -1,0 +1,84 @@
+import { describe, it, expect } from 'vitest';
+import { createAudio, loadSettings, saveSettings, type AudioSettings } from '../src/audio';
+
+// ── 测试用 fake:存储(避免依赖 node 环境的 localStorage)──
+function fakeStorage(): { getItem(k: string): string | null; setItem(k: string, v: string): void } {
+  const m = new Map<string, string>();
+  return { getItem: (k) => m.has(k) ? m.get(k)! : null, setItem: (k, v) => { m.set(k, v); } };
+}
+
+// ── 测试用 fake:AudioContext(见 Task 2 起扩展;Task 1 只需 resume/destination/createGain)──
+function fakeParam(initial = 0) {
+  return {
+    value: initial,
+    setValueAtTime(this: any, v: number) { this.value = v; },
+    linearRampToValueAtTime(this: any, v: number) { this.value = v; },
+    exponentialRampToValueAtTime(this: any, v: number) { this.value = v; },
+  };
+}
+function fakeAudioContext(): any {
+  return {
+    currentTime: 0, sampleRate: 44100, state: 'suspended',
+    destination: {}, resumeCount: 0,
+    counts: { osc: 0, gain: 0, source: 0, filter: 0, buffer: 0 },
+    resume() { this.state = 'running'; this.resumeCount++; return Promise.resolve(); },
+    createGain() { this.counts.gain++; return { gain: fakeParam(1), connect() { return this; }, disconnect() {} }; },
+    createOscillator() { this.counts.osc++; return { frequency: fakeParam(440), type: 'sine', connect() { return this; }, disconnect() {}, start() {}, stop() {} }; },
+    createBufferSource() { this.counts.source++; return { buffer: null, playbackRate: fakeParam(1), connect() { return this; }, disconnect() {}, start() {}, stop() {} }; },
+    createBiquadFilter() { this.counts.filter++; return { frequency: fakeParam(1000), type: 'lowpass', Q: fakeParam(1), connect() { return this; }, disconnect() {} }; },
+    createBuffer(ch: number, len: number, r: number) { this.counts.buffer++; return { numberOfChannels: ch, length: len, sampleRate: r, getChannelData: () => new Array(len).fill(0) }; },
+  };
+}
+
+describe('设置持久化', () => {
+  it('缺省值', () => {
+    expect(loadSettings(fakeStorage())).toEqual({ volume: 0.6, muted: false });
+  });
+  it('round-trip', () => {
+    const s = fakeStorage();
+    saveSettings({ volume: 0.3, muted: true }, s);
+    expect(loadSettings(s)).toEqual({ volume: 0.3, muted: true });
+  });
+  it('坏 JSON → 缺省', () => {
+    const s = fakeStorage(); s.setItem('sa.audio', '{not json');
+    expect(loadSettings(s)).toEqual({ volume: 0.6, muted: false });
+  });
+  it('字段类型错 → 该字段用缺省(volume clamp)', () => {
+    const s = fakeStorage(); s.setItem('sa.audio', JSON.stringify({ volume: 5, muted: 'x' }));
+    expect(loadSettings(s)).toEqual({ volume: 0.6, muted: false });
+  });
+});
+
+describe('引擎骨架 + unlock guard + 降级', () => {
+  it('AudioContext 构造抛错 → no-op 引擎,不抛', () => {
+    const a = createAudio({ audioCtxFactory: () => { throw new Error('nope'); } });
+    expect(() => a.playSfx('shutter')).not.toThrow();
+    expect(() => a.setBgmPhase('combat')).not.toThrow();
+    expect(a.getSettings()).toEqual({ volume: 0.6, muted: false });
+  });
+  it('unlock() 前 playSfx 不产生节点', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx });
+    a.playSfx('shutter');
+    expect(ctx.counts.gain).toBe(0);
+    a.unlock();
+    expect(ctx.resumeCount).toBe(1);
+  });
+  it('setVolume 改 master gain 并持久化', () => {
+    const s = fakeStorage();
+    const a = createAudio({ audioCtx: fakeAudioContext(), storage: s });
+    a.setVolume(0.25);
+    expect((a as any).__masterForTest().gain.value).toBe(0.25);
+    expect(loadSettings(s)).toEqual({ volume: 0.25, muted: false });
+  });
+  it('setMuted true → master gain 0(无声);false → 恢复 volume', () => {
+    const s = fakeStorage();
+    const a = createAudio({ audioCtx: fakeAudioContext(), storage: s, settings: { volume: 0.5, muted: false } });
+    expect((a as any).__masterForTest().gain.value).toBe(0.5);
+    a.setMuted(true);
+    expect((a as any).__masterForTest().gain.value).toBe(0);
+    expect(loadSettings(s)).toEqual({ volume: 0.5, muted: true });
+    a.setMuted(false);
+    expect((a as any).__masterForTest().gain.value).toBe(0.5);
+  });
+});
