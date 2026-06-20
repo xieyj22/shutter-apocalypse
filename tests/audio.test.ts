@@ -82,3 +82,34 @@ describe('引擎骨架 + unlock guard + 降级', () => {
     expect((a as any).__masterForTest().gain.value).toBe(0.5);
   });
 });
+
+describe('SFX 合成', () => {
+  const NAMES: import('../src/audio').SfxName[] = [
+    'shutter', 'hit_enemy', 'hit_player', 'block', 'enemy_death',
+    'capture', 'develop', 'rest', 'click', 'map_select', 'shop_buy', 'event', 'victory', 'defeat',
+  ];
+  for (const name of NAMES) {
+    it(`unlock 后 ${name} 至少建 1 节点`, () => {
+      const ctx = fakeAudioContext();
+      const a = createAudio({ audioCtx: ctx });
+      a.unlock();
+      const before = ctx.counts.gain + ctx.counts.osc + ctx.counts.source;
+      a.playSfx(name);
+      const after = ctx.counts.gain + ctx.counts.osc + ctx.counts.source;
+      expect(after).toBeGreaterThan(before);
+    });
+  }
+  it('shutter 用到 buffer source(机械咔哒)', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx }); a.unlock();
+    a.playSfx('shutter');
+    expect(ctx.counts.source).toBeGreaterThanOrEqual(1);
+  });
+  it('block/click 等纯振荡器音无 buffer source', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx }); a.unlock();
+    a.playSfx('click');
+    expect(ctx.counts.osc).toBeGreaterThanOrEqual(1);
+    expect(ctx.counts.source).toBe(0);
+  });
+});

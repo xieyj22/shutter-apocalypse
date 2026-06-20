@@ -69,6 +69,106 @@ function defaultCtxFactory(): AudioContext {
   return new Ctor();
 }
 
+function noiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  return buf;
+}
+
+/** 短振荡器 blip(用于 click/map_select/shop_buy/event/rest/block 等)。 */
+function blip(ctx: AudioContext, out: AudioNode, freq: number, type: OscillatorType, peak: number, dur: number, delay = 0): void {
+  const t = ctx.currentTime + delay;
+  const o = ctx.createOscillator();
+  const g = ctx.createGain();
+  o.type = type; o.frequency.value = freq;
+  o.connect(g); g.connect(out);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(peak, t + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+
+/** capture 复用的纯快门声(不含 chime 尾)。 */
+function synthShutterOnly(ctx: AudioContext, out: AudioNode, t: number): void {
+  const src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, 0.02);
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2500;
+  const g = ctx.createGain(); g.connect(out);
+  src.connect(hp); hp.connect(g);
+  g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  src.start(t); src.stop(t + 0.06);
+}
+
+function synthSfx(ctx: AudioContext, out: AudioNode, name: SfxName): void {
+  const t = ctx.currentTime;
+  const g = ctx.createGain();
+  g.connect(out);
+  switch (name) {
+    case 'shutter': {
+      synthShutterOnly(ctx, g, t);
+      return;
+    }
+    case 'hit_enemy': {
+      const src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, 0.12);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700;
+      const o = ctx.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(180, t); o.frequency.exponentialRampToValueAtTime(60, t + 0.12);
+      src.connect(lp); lp.connect(g); o.connect(g);
+      g.gain.setValueAtTime(0.7, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+      src.start(t); src.stop(t + 0.15); o.start(t); o.stop(t + 0.15);
+      return;
+    }
+    case 'hit_player': {
+      const src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, 0.22);
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380;
+      const o = ctx.createOscillator(); o.type = 'sine';
+      o.frequency.setValueAtTime(120, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.22);
+      src.connect(lp); lp.connect(g); o.connect(g);
+      g.gain.setValueAtTime(0.8, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      src.start(t); src.stop(t + 0.28); o.start(t); o.stop(t + 0.28);
+      return;
+    }
+    case 'block': blip(ctx, g, 880, 'triangle', 0.28, 0.07); return;
+    case 'enemy_death': {
+      const o = ctx.createOscillator(); o.type = 'sawtooth';
+      o.frequency.setValueAtTime(420, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.3);
+      const src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, 0.25);
+      o.connect(g); src.connect(g);
+      g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      o.start(t); o.stop(t + 0.33); src.start(t); src.stop(t + 0.3);
+      return;
+    }
+    case 'capture': {
+      synthShutterOnly(ctx, g, t);
+      blip(ctx, g, 990, 'sine', 0.3, 0.18, 0.02);
+      return;
+    }
+    case 'develop': {
+      const src = ctx.createBufferSource(); src.buffer = noiseBuffer(ctx, 0.4);
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 3000; bp.Q.value = 0.7;
+      src.connect(bp); bp.connect(g);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.35, t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+      src.start(t); src.stop(t + 0.42);
+      return;
+    }
+    case 'rest': blip(ctx, g, 300, 'sine', 0.32, 0.22); return;
+    case 'click': blip(ctx, g, 660, 'square', 0.22, 0.05); return;
+    case 'map_select': blip(ctx, g, 520, 'triangle', 0.26, 0.08); return;
+    case 'shop_buy': { blip(ctx, g, 740, 'triangle', 0.28, 0.09); blip(ctx, g, 990, 'triangle', 0.24, 0.09, 0.06); return; }
+    case 'event': blip(ctx, g, 400, 'sine', 0.26, 0.14); return;
+    case 'victory': {
+      [523, 659, 784, 1047].forEach((f, i) => blip(ctx, g, f, 'triangle', 0.3, 0.22, i * 0.1));
+      return;
+    }
+    case 'defeat': {
+      [330, 262, 196, 147].forEach((f, i) => blip(ctx, g, f, 'sine', 0.32, 0.32, i * 0.14));
+      return;
+    }
+  }
+}
+
 export interface CreateAudioOpts {
   settings?: AudioSettings;
   audioCtx?: AudioContext;
@@ -106,9 +206,9 @@ class AudioEngineImpl implements AudioEngine {
     void this.ctx.resume();
   }
 
-  playSfx(_name: SfxName): void {
+  playSfx(name: SfxName): void {
     if (!this.ctx || !this.unlocked || !this.master) return;
-    // Task 2 实现 synthSfx。
+    synthSfx(this.ctx, this.master, name);
   }
 
   setBgmPhase(_phase: BgmPhase): void {
