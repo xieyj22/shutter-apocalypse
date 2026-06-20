@@ -663,6 +663,7 @@ export interface SettingsLayout {
   panel: { x: number; y: number; w: number; h: number };
   slider: { x: number; y: number; w: number; h: number };
   mute: { x: number; y: number; w: number; h: number };
+  abandon: { x: number; y: number; w: number; h: number };
   close: { x: number; y: number; w: number; h: number };
 }
 
@@ -671,13 +672,14 @@ export function settingsLayout(canvas: HTMLCanvasElement): SettingsLayout {
   const cw = canvas.width;
   const ch = canvas.height;
   const pw = 480;
-  const ph = 280;
+  const ph = 320;
   const px = Math.round((cw - pw) / 2);
   const py = Math.round((ch - ph) / 2);
   return {
     panel: { x: px, y: py, w: pw, h: ph },
     slider: { x: px + 40, y: py + 120, w: pw - 80, h: 24 },
     mute: { x: px + 40, y: py + 180, w: 40, h: 40 },
+    abandon: { x: px + 40, y: py + 235, w: pw - 80, h: 42 },
     close: { x: px + pw - 56, y: py + 16, w: 40, h: 40 },
   };
 }
@@ -734,6 +736,13 @@ export function drawSettings(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEl
   }
   ctx.fillStyle = C.ink; ctx.font = '16px monospace'; ctx.textAlign = 'left';
   ctx.fillText(s.muted ? '静音 ON' : '静音 OFF', lay.mute.x + lay.mute.w + 16, lay.mute.y + 26);
+  // 放弃本局按钮(警告色)
+  ctx.fillStyle = '#3a1212';
+  roundRect(ctx, lay.abandon.x, lay.abandon.y, lay.abandon.w, lay.abandon.h, 8); ctx.fill();
+  ctx.strokeStyle = C.blood; ctx.lineWidth = 2;
+  roundRect(ctx, lay.abandon.x, lay.abandon.y, lay.abandon.w, lay.abandon.h, 8); ctx.stroke();
+  ctx.fillStyle = C.blood; ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center';
+  ctx.fillText('⚠ 放弃本局 · 新开局', lay.abandon.x + lay.abandon.w / 2, lay.abandon.y + 27);
   // 关闭提示
   ctx.fillStyle = C.dim; ctx.font = '14px monospace'; ctx.textAlign = 'center';
   ctx.fillText('Esc / 点外部:关闭', lay.panel.x + lay.panel.w / 2, lay.panel.y + lay.panel.h - 20);
@@ -742,15 +751,17 @@ export function drawSettings(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEl
 }
 
 /**
- * 命中:'volume'|'mute'|'close'|null。
+ * 命中:'volume'|'mute'|'close'|'abandon'|null。
  * - 'close' = 关闭按钮 或 点在面板外(两者都关)。
+ * - 'abandon' = 放弃本局(game.ts 消费)。
  * - null = 面板内空白(无操作,不关)。
  */
-export function hitTestSettings(canvas: HTMLCanvasElement, mx: number, my: number): 'volume' | 'mute' | 'close' | null {
+export function hitTestSettings(canvas: HTMLCanvasElement, mx: number, my: number): 'volume' | 'mute' | 'close' | 'abandon' | null {
   const lay = settingsLayout(canvas);
   if (!inRect(mx, my, lay.panel)) return 'close';
   if (inRect(mx, my, lay.close)) return 'close';
   if (inRect(mx, my, lay.slider)) return 'volume';
   if (inRect(mx, my, lay.mute)) return 'mute';
+  if (inRect(mx, my, lay.abandon)) return 'abandon';
   return null;
 }
