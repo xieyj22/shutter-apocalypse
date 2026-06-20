@@ -113,3 +113,45 @@ describe('SFX 合成', () => {
     expect(ctx.counts.source).toBe(0);
   });
 });
+
+describe('BGM 床管理', () => {
+  it('进 combat 启动床节点(≥1 osc)', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx }); a.unlock();
+    const before = ctx.counts.osc;
+    a.setBgmPhase('combat');
+    expect(ctx.counts.osc).toBeGreaterThan(before);
+  });
+  it('重复进同 phase 幂等(不叠层)', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx }); a.unlock();
+    a.setBgmPhase('combat');
+    const after1 = ctx.counts.osc + ctx.counts.gain;
+    a.setBgmPhase('combat');
+    const after2 = ctx.counts.osc + ctx.counts.gain;
+    expect(after2).toBe(after1);
+  });
+  it('切到 none 后再进 combat 重建(非幂等跨阶段)', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx }); a.unlock();
+    a.setBgmPhase('combat');
+    const after1 = ctx.counts.osc;
+    a.setBgmPhase('none');
+    a.setBgmPhase('combat');
+    expect(ctx.counts.osc).toBeGreaterThan(after1);
+  });
+  it('未 unlock 不启动床', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx });
+    a.setBgmPhase('combat');
+    expect(ctx.counts.osc).toBe(0);
+  });
+  it('dispose 后再调用安全(不抛)', () => {
+    const ctx = fakeAudioContext();
+    const a = createAudio({ audioCtx: ctx }); a.unlock();
+    a.setBgmPhase('combat');
+    a.dispose();
+    expect(() => a.playSfx('shutter')).not.toThrow();
+    expect(() => a.setBgmPhase('map')).not.toThrow();
+  });
+});

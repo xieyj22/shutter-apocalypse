@@ -169,6 +169,69 @@ function synthSfx(ctx: AudioContext, out: AudioNode, name: SfxName): void {
   }
 }
 
+// ── 氛围 BGM 床(按阶段切换 + 交叉淡出 + 幂等)──
+interface BgmBed {
+  phase: BgmPhase;
+  /** 拆除本床所有节点(gain ramp out + stop/disconnect)。 */
+  stop: () => void;
+  // ── 仅战斗床有:供 setTension 调 ──
+  lfo?: OscillatorNode;
+  lfoGain?: GainNode;
+  filter?: BiquadFilterNode;
+}
+
+const FADE = 0.3;
+
+function makeBed(ctx: AudioContext, out: AudioNode, phase: BgmPhase): BgmBed | null {
+  if (phase === 'none') return null;
+  const t = ctx.currentTime;
+  const bedGain = ctx.createGain();
+  bedGain.gain.setValueAtTime(0.0001, t);
+  bedGain.gain.linearRampToValueAtTime(0.5, t + FADE); // 淡入
+  bedGain.connect(out);
+  const nodes: AudioNode[] = [bedGain];
+
+  const stop = () => {
+    const tt = ctx.currentTime;
+    try {
+      bedGain.gain.cancelScheduledValues(tt);
+      bedGain.gain.setValueAtTime(Math.max(0.0001, bedGain.gain.value), tt);
+      bedGain.gain.linearRampToValueAtTime(0.0001, tt + FADE);
+    } catch { /* fake 无 ramp 队列也无所谓 */ }
+    for (const n of nodes) {
+      try { (n as any).stop?.(tt + FADE + 0.02); } catch { /* not all stoppable */ }
+      try { (n as any).disconnect?.(); } catch { /* */ }
+    }
+  };
+
+  if (phase === 'combat') {
+    // 低频脉冲 drone:sine 55Hz + LFO 幅度调制 + lowpass(张力调 cutoff)
+    const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 700;
+    const osc = ctx.createOscillator(); osc.type = 'sine'; osc.frequency.value = 55;
+    const lfo = ctx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.8;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.35;
+    lfo.connect(lfoGain); lfoGain.connect(bedGain.gain);
+    osc.connect(filter); filter.connect(bedGain);
+    osc.start(t); lfo.start(t);
+    nodes.push(filter, osc, lfo, lfoGain);
+    return { phase, stop, lfo, lfoGain, filter };
+  }
+
+  if (phase === 'campfire') {
+    const osc = ctx.createOscillator(); osc.type = 'triangle'; osc.frequency.value = 90;
+    osc.connect(bedGain); osc.start(t); nodes.push(osc);
+    return { phase, stop };
+  }
+
+  // map / shop / event:极低增益持续 pad(单振荡器,不同音高)
+  const freq = phase === 'map' ? 70 : phase === 'shop' ? 220 : 165;
+  const osc = ctx.createOscillator(); osc.type = 'sine'; osc.frequency.value = freq;
+  const padFilter = ctx.createBiquadFilter(); padFilter.type = 'lowpass'; padFilter.frequency.value = 500;
+  osc.connect(padFilter); padFilter.connect(bedGain); osc.start(t);
+  nodes.push(osc, padFilter);
+  return { phase, stop };
+}
+
 export interface CreateAudioOpts {
   settings?: AudioSettings;
   audioCtx?: AudioContext;
@@ -182,6 +245,7 @@ class AudioEngineImpl implements AudioEngine {
   private unlocked = false;
   private settings: AudioSettings;
   private storage: SettingsStorage;
+  private bed: BgmBed | null = null;
 
   constructor(ctx: AudioContext | null, settings: AudioSettings, storage: SettingsStorage) {
     this.ctx = ctx;
@@ -211,9 +275,11 @@ class AudioEngineImpl implements AudioEngine {
     synthSfx(this.ctx, this.master, name);
   }
 
-  setBgmPhase(_phase: BgmPhase): void {
-    if (!this.ctx || !this.unlocked) return;
-    // Task 3 实现床管理。
+  setBgmPhase(phase: BgmPhase): void {
+    if (!this.ctx || !this.unlocked || !this.master) return;
+    if (this.bed && this.bed.phase === phase) return; // 幂等
+    if (this.bed) { this.bed.stop(); this.bed = null; }
+    this.bed = makeBed(this.ctx, this.master, phase);
   }
 
   setTension(_t: number): void {
@@ -246,6 +312,7 @@ class AudioEngineImpl implements AudioEngine {
 
   dispose(): void {
     this.unlocked = false;
+    if (this.bed) { this.bed.stop(); this.bed = null; }
   }
 }
 
