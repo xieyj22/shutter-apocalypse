@@ -174,6 +174,7 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
           if (hitTestPrologueButton(canvas, mx, my)) {
             run.seenPrologue = true;
             audio.playSfx('click');
+            commit();
           }
           return;
         }

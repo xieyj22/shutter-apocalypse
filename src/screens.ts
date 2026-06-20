@@ -751,8 +751,9 @@ export function drawSettings(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEl
 }
 
 /**
- * 命中:'volume'|'mute'|'close'|null。
+ * 命中:'volume'|'mute'|'close'|'abandon'|null。
  * - 'close' = 关闭按钮 或 点在面板外(两者都关)。
+ * - 'abandon' = 放弃本局(game.ts 消费)。
  * - null = 面板内空白(无操作,不关)。
  */
 export function hitTestSettings(canvas: HTMLCanvasElement, mx: number, my: number): 'volume' | 'mute' | 'close' | 'abandon' | null {
