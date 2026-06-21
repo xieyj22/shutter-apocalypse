@@ -228,6 +228,25 @@ function drawEnemies(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, s
       font: '12px monospace', fill: '#fff', align: 'center', outline: OUTLINE, outlineWidth: 3,
     });
 
+    // 状态徽章(易伤/虚弱/灼烧;>0 才画)。位于 HP 文本(barY+30)之下、敌人卡身底(barY+22)之外的安全行。
+    if (!dead) {
+      const s = e.status;
+      let sbx = barX; const sby = barY + 44;
+      ctx.textAlign = 'left';
+      const drawEStat = (icon: string, n: number, color: string) => {
+        if (n <= 0) return;
+        const label = `${icon}${n}`;
+        outlinedText(ctx, label, sbx, sby, {
+          font: 'bold 12px "Segoe UI Emoji", monospace', fill: color, outline: OUTLINE, outlineWidth: 3,
+        });
+        sbx += ctx.measureText(label).width + 10;
+      };
+      drawEStat('💥', s.vulnerable, '#ffb060');
+      drawEStat('😵', s.weak, '#9ab4c0');
+      drawEStat('🔥', s.burn, '#ff6a4a');
+      ctx.textAlign = 'left';
+    }
+
     // 护盾 / 蓄力 角标
     if (e.block > 0) drawBadge(ctx, x - w / 2 + 16, y - h / 2 + 16, '🛡', e.block, C.shield);
     if (e.charge > 0) drawBadge(ctx, x + w / 2 - 16, y - h / 2 + 16, '⚡', e.charge, C.charge);
@@ -339,6 +358,22 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElemen
   // 牌堆(抽 / 弃)
   drawPile(ctx, bx, by + 64, '📥', state.drawPile.length, '#9cf');
   drawPile(ctx, bx + 90, by + 64, '📤', state.discardPile.length, '#c9a');
+
+  // 独立的状态行(by+88),避开牌堆(by+64,18px 字号)与护盾/回合(by+44)。
+  const ps = state.playerStatus;
+  let psx = bx; const psy = by + 88;
+  ctx.textAlign = 'left';
+  const drawPStat = (icon: string, n: number, color: string) => {
+    if (n <= 0) return;
+    outlinedText(ctx, `${icon}${n}`, psx, psy, {
+      font: 'bold 16px "Segoe UI Emoji", monospace', fill: color, outline: OUTLINE, outlineWidth: 3,
+    });
+    psx += 44;
+  };
+  drawPStat('💪', ps.strength, '#ffd24a');
+  drawPStat('💥', ps.vulnerable, '#ffb060');
+  drawPStat('😵', ps.weak, '#9ab4c0');
+  ctx.textAlign = 'left';
 }
 
 function drawPile(ctx: CanvasRenderingContext2D, x: number, y: number, icon: string, n: number, color: string): void {
