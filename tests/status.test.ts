@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { emptyStatus, type Statuses } from '../src/cards/types';
 import { loadRun } from '../src/save';
-import { computeOutgoing, playCard, startCombat } from '../src/combat';
+import { computeOutgoing, endTurn, playCard, startCombat } from '../src/combat';
 import { CombatPhase } from '../src/state';
 import type { Card } from '../src/cards/types';
 import { CardType, EffectType, Rarity, TargetType } from '../src/cards/types';
@@ -107,5 +107,46 @@ describe('playCard 新效果 + 目标规则', () => {
     const st = setupTwoEnemies();
     st.hand.push(card({ type: CardType.Skill, targetType: TargetType.AllEnemies, effects: [{ type: EffectType.Vulnerable, amount: 1 }] }));
     expect(playCard(st, 0, 0).ok).toBe(true);
+  });
+});
+
+describe('endTurn 状态结算', () => {
+  it('灼烧:敌人回合末扣 burn HP 并 -1', () => {
+    const st = setupTwoEnemies();
+    st.enemies[0].status.burn = 3;
+    // 给敌人一个防御意图,避免攻击干扰血量
+    st.enemies.forEach(e => { e.behavior = { intents: [{ type: 'defend' as any, amount: 0 }] }; e.intent = { type: 'defend' as any, amount: 0 }; });
+    const hpBefore = st.enemies[0].hp;
+    endTurn(st);
+    expect(st.enemies[0].hp).toBe(hpBefore - 3);
+    expect(st.enemies[0].status.burn).toBe(2);
+  });
+  it('灼烧烧死最后敌人 → Victory', () => {
+    const st = startCombat([], [makeTarget()], { startDraw: 0 });
+    st.enemies[0].status.burn = st.enemies[0].hp; // 一回合烧死
+    st.enemies[0].behavior = { intents: [{ type: 'defend' as any, amount: 0 }] };
+    st.enemies[0].intent = { type: 'defend' as any, amount: 0 };
+    endTurn(st);
+    expect(st.phase).toBe('victory');
+  });
+  it('易伤/虚弱 在敌人回合末 -1(strength 不变)', () => {
+    const st = setupTwoEnemies();
+    st.enemies[0].status.vulnerable = 2;
+    st.enemies[0].status.weak = 1;
+    st.enemies[0].status.strength = 3;
+    st.enemies.forEach(e => { e.behavior = { intents: [{ type: 'defend' as any, amount: 0 }] }; e.intent = { type: 'defend' as any, amount: 0 }; });
+    endTurn(st);
+    expect(st.enemies[0].status.vulnerable).toBe(1);
+    expect(st.enemies[0].status.weak).toBe(0);
+    expect(st.enemies[0].status.strength).toBe(3); // 不衰减
+  });
+  it('敌人攻击伤害吃敌人虚弱 / 玩家易伤', () => {
+    const st = startCombat([], [{ ...makeTarget(), behavior: { intents: [{ type: 'attack' as any, amount: 10 }] }, intent: { type: 'attack' as any, amount: 10 } }], { startDraw: 0 });
+    st.enemies[0].status.weak = 1;     // ×0.75
+    st.playerStatus.vulnerable = 1;    // ×1.5
+    const hpBefore = st.playerHp;
+    endTurn(st);
+    // floor(floor(10*0.75)*1.5)=floor(7*1.5)=10
+    expect(hpBefore - st.playerHp).toBe(10);
   });
 });

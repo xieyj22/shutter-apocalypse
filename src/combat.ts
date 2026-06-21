@@ -163,16 +163,34 @@ export function endTurn(state: CombatState): void {
     return;
   }
 
+  // 3b. 灼烧结算 + 敌人状态衰减(易伤/虚弱 -1,strength 不变)
+  for (const enemy of state.enemies) {
+    if (enemy.hp <= 0) continue;
+    if (enemy.status.burn > 0) {
+      enemy.hp -= enemy.status.burn;
+      enemy.status.burn = Math.max(0, enemy.status.burn - 1);
+    }
+    if (enemy.status.vulnerable > 0) enemy.status.vulnerable -= 1;
+    if (enemy.status.weak > 0) enemy.status.weak -= 1;
+  }
+  // 3c. 灼烧烧死敌人 → 全灭判 Victory
+  if (state.enemies.length > 0 && state.enemies.every(e => e.hp <= 0)) {
+    state.phase = CombatPhase.Victory;
+    return;
+  }
+
   // 4. 翻新敌人意图为下回合将执行的动作
   for (const enemy of state.enemies) {
     if (enemy.hp > 0) enemy.intent = intentForTurn(enemy.behavior, state.turn);
   }
 
-  // 5. 新玩家回合:清护盾、回合 +1、快门重置、抽 5
+  // 5. 新玩家回合:清护盾、回合 +1、快门重置、抽 5、玩家易伤/虚弱 -1
   state.phase = CombatPhase.PlayerTurn;
   state.playerBlock = 0;
   state.turn += 1;
   state.shutter = state.maxShutter;
+  if (state.playerStatus.vulnerable > 0) state.playerStatus.vulnerable -= 1;
+  if (state.playerStatus.weak > 0) state.playerStatus.weak -= 1;
   drawCards(state, 5);
 }
 
