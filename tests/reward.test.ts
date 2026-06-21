@@ -22,10 +22,14 @@ describe('rollCardReward', () => {
     if (cards[0]) { cards[0].name = 'MUTATED'; }
     expect(REWARD_POOL.every(c => c.name !== 'MUTATED')).toBe(true);
   });
-  it('普通战 rng<0.3 → 倾向稀有(rng 恒 0 → 全稀有)', () => {
+  it('普通战 rng 恒 0 → wantRare 恒真:稀有池(2 张)取尽后第 3 张回退 Common', () => {
     const cards = rollCardReward(NodeType.Combat, () => 0); // wantRare 恒真
-    expect(cards.length).toBeGreaterThanOrEqual(1);
-    // 稀有池当前 2 张,可全取
+    // 稀有池当前仅 2 张:前 2 次取 Rare,第 3 次稀有池耗尽 → 回退 Common
+    const rares = cards.filter(c => c.rarity === Rarity.Rare).length;
+    const commons = cards.filter(c => c.rarity === Rarity.Common).length;
+    expect(cards.length).toBe(3);
+    expect(rares).toBe(2);
+    expect(commons).toBe(1);
   });
   it('注入 rng 确定性:同 rng 同结果', () => {
     const a = rollCardReward(NodeType.Elite, () => 0.5);
