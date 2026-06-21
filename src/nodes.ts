@@ -8,6 +8,7 @@ import { develop } from './exposure';
 import { CombatPhase } from './state';
 import type { EnemyState } from './enemies/types';
 import { pickEvent, pickCampfireLine } from './story';
+import { rollCardReward } from './cards/pool';
 
 /** 玩家在地图点击某节点 → 进入该节点(按类型切 phase / 起战斗)。 */
 export function enterNode(run: RunState, nodeId: string): void {
@@ -68,7 +69,10 @@ export function finishCombat(run: RunState): void {
     const heal = victoryHeal(run.relics);
     if (heal > 0) run.hp = Math.min(run.maxHp, run.hp + heal);
     run.lastEnemies = c.enemies;
-    run.phase = node?.type === NodeType.Boss ? RunPhase.Victory : RunPhase.Reward;
+    const isBoss = node?.type === NodeType.Boss;
+    run.lastCardReward = isBoss ? null : rollCardReward(node?.type ?? NodeType.Combat);
+    run.cardRewardTaken = false;
+    run.phase = isBoss ? RunPhase.Victory : RunPhase.Reward;
     run.combat = null;
   } else {
     // Defeat 或其它非 Victory → 失败
@@ -89,13 +93,30 @@ export function captureChoice(run: RunState, enemyIndex: number): void {
     if (!run.album.includes(enemy.id)) run.album.push(enemy.id);
   }
   run.lastEnemies = null;
+  run.lastCardReward = null;
   run.phase = RunPhase.Map;
 }
 
 /** 奖励:跳过拍摄 → 切回 Map。 */
 export function skipCapture(run: RunState): void {
   run.lastEnemies = null;
+  run.lastCardReward = null;
   run.phase = RunPhase.Map;
+}
+
+/** 奖励屏选牌:取第 index 张加入牌组(每屏仅一次)。不切 phase(留屏等拍摄/继续)。 */
+export function takeCardReward(run: RunState, index: number): void {
+  if (run.cardRewardTaken) return;
+  const cards = run.lastCardReward;
+  if (!cards) return;
+  const c = cards[index];
+  if (c) run.deck.push(c);
+  run.cardRewardTaken = true;
+}
+
+/** 奖励屏跳过选牌(不取牌),进入拍摄步。 */
+export function skipCardReward(run: RunState): void {
+  run.cardRewardTaken = true;
 }
 
 /** 篝火:显影(develop 全照片牌)→ 切回 Map。 */

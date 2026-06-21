@@ -42,6 +42,10 @@ export interface RunState {
   campfireLineShown?: string | null;
   /** Boss 战登场台词是否已显示(玩家首次行动时置 true)。 */
   bossIntroShown?: boolean;
+  /** 战后三选一奖励牌(进 Reward 时 roll;离开 Reward 清空)。 */
+  lastCardReward?: Card[] | null;
+  /** 本奖励屏是否已选牌(选过则不可再选)。 */
+  cardRewardTaken?: boolean;
 }
 
 export const START_HP = 50;
@@ -64,5 +68,7 @@ export function newRun(rng: () => number = Math.random): RunState {
     currentEvent: null,
     campfireLineShown: null,
     bossIntroShown: false,
+    lastCardReward: null,
+    cardRewardTaken: false,
   };
 }

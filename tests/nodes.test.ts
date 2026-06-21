@@ -13,7 +13,10 @@ import {
   skipCapture,
   campfireDevelop,
   campfireRest,
+  takeCardReward,
+  skipCardReward,
 } from '../src/nodes';
+import { rollCardReward } from '../src/cards/pool';
 
 /** 从 run.map 里找第一个指定类型的节点 id(不含 boss)。 */
 function findNodeId(run: RunState, type: NodeType): string {
@@ -226,6 +229,69 @@ describe('campfireRest', () => {
     campfireRest(run);
     expect(run.hp).toBe(25);
     expect(run.phase).toBe(RunPhase.Map);
+  });
+});
+
+describe('战后选牌奖励流', () => {
+  it('takeCardReward:把奖励牌加入牌组 + cardRewardTaken=true(不切 phase)', () => {
+    const run = newRun();
+    run.phase = RunPhase.Reward; // 模拟在奖励屏
+    run.lastCardReward = rollCardReward(NodeType.Combat, () => 0.9);
+    const deckBefore = run.deck.length;
+    takeCardReward(run, 0);
+    expect(run.deck.length).toBe(deckBefore + 1);
+    expect(run.cardRewardTaken).toBe(true);
+    expect(run.phase).toBe(RunPhase.Reward); // 仍留奖励屏(等拍摄/继续)
+  });
+  it('takeCardReward 已取过 → 再点无效', () => {
+    const run = newRun();
+    run.lastCardReward = rollCardReward(NodeType.Combat, () => 0.9);
+    takeCardReward(run, 0);
+    const n = run.deck.length;
+    takeCardReward(run, 1); // 二次无效
+    expect(run.deck.length).toBe(n);
+  });
+  it('skipCardReward:仅置 cardRewardTaken=true(不切 phase)', () => {
+    const run = newRun();
+    run.phase = RunPhase.Reward; // 模拟在奖励屏
+    run.lastCardReward = rollCardReward(NodeType.Combat, () => 0.9);
+    skipCardReward(run);
+    expect(run.cardRewardTaken).toBe(true);
+    expect(run.phase).toBe(RunPhase.Reward);
+  });
+  it('finishCombat 普通胜利:roll 三选一入 lastCardReward、cardRewardTaken=false', () => {
+    const run = newRun(() => 0.9);
+    const id = findNodeId(run, NodeType.Combat);
+    enterNode(run, id);
+    run.combat!.phase = CombatPhase.Victory;
+    finishCombat(run);
+    expect(run.lastCardReward).not.toBeNull();
+    expect(run.lastCardReward!.length).toBe(3);
+    expect(run.cardRewardTaken).toBe(false);
+    expect(run.phase).toBe(RunPhase.Reward);
+  });
+  it('finishCombat Boss 胜利:lastCardReward=null(无选牌)', () => {
+    const run = newRun(() => 0.9);
+    enterNode(run, run.map.boss.id);
+    run.combat!.phase = CombatPhase.Victory;
+    finishCombat(run);
+    expect(run.lastCardReward).toBeNull();
+    expect(run.phase).toBe(RunPhase.Victory);
+  });
+  it('captureChoice 后清 lastCardReward(避免下局残留)', () => {
+    const run = newRun();
+    run.lastEnemies = [makeFadedEcho()];
+    run.lastCardReward = rollCardReward(NodeType.Combat, () => 0.9);
+    captureChoice(run, 0);
+    expect(run.lastCardReward).toBeNull();
+  });
+  it('skipCapture 后清 lastCardReward', () => {
+    const run = newRun();
+    run.lastEnemies = [makeFadedEcho()];
+    run.lastCardReward = rollCardReward(NodeType.Combat, () => 0.9);
+    run.phase = RunPhase.Reward;
+    skipCapture(run);
+    expect(run.lastCardReward).toBeNull();
   });
 });
 
