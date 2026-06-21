@@ -1,4 +1,4 @@
-import { Card } from './cards/types';
+import { Card, type Statuses } from './cards/types';
 import { EnemyState } from './enemies/types';
 
 export enum CombatPhase {
@@ -22,6 +22,7 @@ export interface CombatState {
   phase: CombatPhase;
   photoDamageBonus: number;      // 照片牌额外伤害(遗物 darkroom_loupe);startCombat 恒初始化
   turnEndBlockBonus: number;     // 回合结束额外护盾(遗物 vintage_tripod);startCombat 恒初始化
+  playerStatus: Statuses;        // 玩家状态(易伤/虚弱/力量/灼烧);startCombat 恒初始化为全 0
 }
 
 /** Fisher-Yates 原地洗牌。 */

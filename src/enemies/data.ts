@@ -1,10 +1,11 @@
+import { emptyStatus } from '../cards/types';
 import { EnemyState } from './types';
 import { BehaviorScript, Intent, IntentType, intentForTurn } from './intent';
 
-/** 构造敌人:hp 满血、0 护盾/蓄力、初始意图=脚本第 0 回合。 */
+/** 构造敌人:hp 满血、0 护盾/蓄力、初始意图=脚本第 0 回合、状态全 0。 */
 function makeEnemy(id: string, name: string, hp: number, intents: Intent[]): EnemyState {
   const behavior: BehaviorScript = { intents };
-  return { id, name, hp, maxHp: hp, block: 0, charge: 0, behavior, intent: intentForTurn(behavior, 0) };
+  return { id, name, hp, maxHp: hp, block: 0, charge: 0, behavior, intent: intentForTurn(behavior, 0), status: emptyStatus() };
 }
 
 const A = (amount: number): Intent => ({ type: IntentType.Attack, amount });

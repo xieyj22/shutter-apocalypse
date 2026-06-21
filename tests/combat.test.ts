@@ -6,7 +6,7 @@ import type { EnemyState } from '../src/enemies/types';
 import { makeFadedEcho } from '../src/enemies/data';
 import { IntentType } from '../src/enemies/intent';
 import { captureCard } from '../src/capture';
-import { Card, CardType, EffectType, Rarity, TargetType } from '../src/cards/types';
+import { Card, CardType, EffectType, Rarity, TargetType, emptyStatus } from '../src/cards/types';
 import { CombatPhase } from '../src/state';
 
 // 本地卡牌工厂:用于构造「必含目标卡牌类型」的确定性牌组,
@@ -142,6 +142,7 @@ function attackEnemy(dmg: number): EnemyState {
     hp: 30, maxHp: 30, block: 0, charge: 0,
     behavior: { intents: [{ type: IntentType.Attack, amount: dmg }] },
     intent: { type: IntentType.Attack, amount: dmg },
+    status: emptyStatus(),
   };
 }
 
@@ -173,6 +174,7 @@ describe('敌人回合', () => {
       id: 'e', name: '盾兵', hp: 30, maxHp: 30, block: 0, charge: 0,
       behavior: { intents: [{ type: IntentType.Defend, amount: 6 }] },
       intent: { type: IntentType.Defend, amount: 6 },
+      status: emptyStatus(),
     };
     const s = startCombat(starterDeck(), [enemy]);
     endTurn(s);
@@ -189,6 +191,7 @@ describe('敌人回合', () => {
         ],
       },
       intent: { type: IntentType.Charge, amount: 3 },
+      status: emptyStatus(),
     };
     const s = startCombat(starterDeck(), [enemy]);
     endTurn(s); // 回合1:蓄力 +3,无伤害,意图翻为 Attack

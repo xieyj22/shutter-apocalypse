@@ -10,12 +10,17 @@ export enum EffectType {
   Block = 'block',
   Draw = 'draw',
   GainShutter = 'gain_shutter',
+  Vulnerable = 'vulnerable',
+  Weak = 'weak',
+  Strength = 'strength',
+  Burn = 'burn',
 }
 
 export enum TargetType {
   None = 'none',
   Enemy = 'enemy',
   Self = 'self',
+  AllEnemies = 'all_enemies',
 }
 
 export enum Rarity {
@@ -49,4 +54,16 @@ export interface Card {
 export interface Damageable {
   hp: number;
   block: number;
+}
+
+export interface Statuses {
+  vulnerable: number;
+  weak: number;
+  strength: number;
+  burn: number;
+}
+
+/** 全 0 状态(新战斗 / 旧存档兜底用)。 */
+export function emptyStatus(): Statuses {
+  return { vulnerable: 0, weak: 0, strength: 0, burn: 0 };
 }

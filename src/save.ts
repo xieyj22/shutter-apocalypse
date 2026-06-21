@@ -36,9 +36,21 @@ export function loadRun(storage: SaveStorage = globalStorage()): RunState | null
     const raw = storage.getItem(KEY);
     if (!raw) return null;
     const p = JSON.parse(raw);
-    return isValidSave(p) ? p : null;
+    if (!isValidSave(p)) return null;
+    normalizeCombatStatus(p); // 旧存档 status 字段兜底
+    return p;
   } catch {
     return null;
+  }
+}
+
+/** 旧存档兼容:战斗中存档若无 status 字段,补全为全 0(不抛、不 NaN)。 */
+function normalizeCombatStatus(run: RunState): void {
+  const c = run.combat;
+  if (!c) return;
+  if (!c.playerStatus) c.playerStatus = { vulnerable: 0, weak: 0, strength: 0, burn: 0 };
+  for (const e of c.enemies) {
+    if (!e.status) e.status = { vulnerable: 0, weak: 0, strength: 0, burn: 0 };
   }
 }
 

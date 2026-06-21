@@ -1,4 +1,4 @@
-import { Card, CardType, EffectType, TargetType } from './cards/types';
+import { Card, CardType, EffectType, TargetType, emptyStatus } from './cards/types';
 import { applyDamage } from './cards/effects';
 import { EnemyState } from './enemies/types';
 import { IntentType, intentForTurn } from './enemies/intent';
@@ -44,6 +44,7 @@ export function startCombat(
     phase: CombatPhase.PlayerTurn,
     photoDamageBonus: opts.photoDamage ?? 0,
     turnEndBlockBonus: opts.turnEndBlock ?? 0,
+    playerStatus: emptyStatus(),
   };
   shuffle(state.drawPile);
   drawCards(state, startDraw);

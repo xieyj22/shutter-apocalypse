@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { drawCards, shuffle, CombatPhase } from '../src/state';
 import type { CombatState } from '../src/state';
 import { starterDeck } from '../src/cards/pool';
+import { emptyStatus } from '../src/cards/types';
 
 function makeState(): CombatState {
   return {
@@ -18,6 +19,7 @@ function makeState(): CombatState {
     phase: CombatPhase.PlayerTurn,
     photoDamageBonus: 0,
     turnEndBlockBonus: 0,
+    playerStatus: emptyStatus(),
   };
 }
 
