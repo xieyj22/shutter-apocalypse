@@ -10,6 +10,9 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });
+  // 让「内容区」精确为 1280×720(构造时的 width/height 含标题栏/边框,会偏小导致滚动条)。
+  // 配合 index.html 的响应式 16:9 缩放,窗口可任意拉伸、画布自适应填满且无滚动条。
+  win.setContentSize(1280, 720);
 
   if (app.isPackaged) {
     win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
