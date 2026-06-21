@@ -3,12 +3,13 @@ import { Card, CardType } from './cards/types';
 import { Intent, IntentType } from './enemies/intent';
 import { isOverexposed } from './exposure';
 import { drawSprite, SPRITES } from './sprites';
+import { roundRect, roundRectTop, outlinedText } from './ui';
 
 export const CARD_W = 130;
 export const CARD_H = 182;
-const HAND_GAP = 18;
-const ENEMY_W = 130;
-const ENEMY_H = 150;
+export const HAND_GAP = 18;
+export const ENEMY_W = 130;
+export const ENEMY_H = 150;
 const ENEMY_GAP = 250;
 
 // ── 调色板(末世摄影师:暗调 + 琥珀暗房灯 + 青色高光) ──
@@ -20,6 +21,9 @@ const C = {
   ink: '#dfe4ee', dim: '#7b8190',
   attack: '#d94436', skill: '#3d7fd6', power: '#d8a534', photo: '#b06bd6',
 };
+
+// 通用文本描边/投影色(暗调 HUD 在动态背景上一律带描边,保证可读)。
+const OUTLINE = 'rgba(0,0,0,0.85)';
 
 export interface Layout {
   handBaseY: number;
@@ -40,6 +44,12 @@ export function enemyPositions(canvas: HTMLCanvasElement, n: number): { x: numbe
   return Array.from({ length: n }, (_, i) => ({ x: startX + i * ENEMY_GAP, y }));
 }
 
+/** 第 i 个敌人的包围盒(左上角 + 宽高),供焦点环 / 命中共用。 */
+export function enemyRect(canvas: HTMLCanvasElement, n: number, i: number): { x: number; y: number; w: number; h: number } {
+  const { x, y } = enemyPositions(canvas, n)[i];
+  return { x: x - ENEMY_W / 2, y: y - ENEMY_H / 2, w: ENEMY_W, h: ENEMY_H };
+}
+
 export function hitTestEnemy(state: CombatState, canvas: HTMLCanvasElement, mx: number, my: number): number {
   const pos = enemyPositions(canvas, state.enemies.length);
   for (let i = 0; i < state.enemies.length; i++) {
@@ -49,6 +59,14 @@ export function hitTestEnemy(state: CombatState, canvas: HTMLCanvasElement, mx: 
     }
   }
   return -1;
+}
+
+/** 第 i 张手牌的基础包围盒(未悬停抬起时的位置),供焦点环使用。 */
+export function handCardRect(state: CombatState, canvas: HTMLCanvasElement, i: number): { x: number; y: number; w: number; h: number } {
+  const L = layout(canvas);
+  const n = state.hand.length;
+  const startX = L.handStartX(n);
+  return { x: startX + i * (CARD_W + HAND_GAP), y: L.handBaseY, w: CARD_W, h: CARD_H };
 }
 
 export function hitTestHand(state: CombatState, canvas: HTMLCanvasElement, mx: number, my: number): number {
@@ -73,20 +91,45 @@ export function restartButton(canvas: HTMLCanvasElement) {
   return { x: canvas.width / 2 - 110, y: canvas.height / 2 + 30, w: 220, h: 54 };
 }
 
+/**
+ * 完整战斗渲染(兼容入口)。game.ts 实际拆成 world(可震)+ hud(不震)两遍调用。
+ * 见 game-ui-design: motion-sickness-trigger — UI 控制层不应随震屏抖动。
+ */
 export function render(
   ctx: CanvasRenderingContext2D,
   canvas: HTMLCanvasElement,
   state: CombatState,
   hoverIndex: number,
   selectedEnemy: number,
+  time = 0,
+): void {
+  renderCombatWorld(ctx, canvas, state, selectedEnemy);
+  renderCombatHud(ctx, canvas, state, hoverIndex, time);
+}
+
+/** 世界层:背景 + 敌人(受震屏影响)。 */
+export function renderCombatWorld(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  state: CombatState,
+  selectedEnemy: number,
 ): void {
   drawBackground(ctx, canvas);
   drawEnemies(ctx, canvas, state, selectedEnemy);
-  drawPlayerPanel(ctx, canvas, state);
+}
+
+/** HUD/控制层:低血警示 + 玩家面板 + 结束回合 + 手牌(不随震屏抖动)。 */
+export function renderCombatHud(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  state: CombatState,
+  hoverIndex: number,
+  time: number,
+): void {
+  drawLowHpVignette(ctx, canvas, state, time);
+  drawPlayerPanel(ctx, canvas, state, time);
   drawEndTurnButton(ctx, canvas, state);
   drawHand(ctx, canvas, state, hoverIndex);
-  // 注:战斗胜负遮罩由顶层 FSM 经 finishCombat → screens.drawRunEnd 处理,
-  // render() 在 Victory/Defeat 后不再被调用,故此处无 phase banner。
 }
 
 // ── 背景:渐变 + 暗角 + 扫描线 ─────────────────────────────
@@ -107,6 +150,19 @@ function drawBackground(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement
   // 扫描线(轻微胶片质感)
   ctx.fillStyle = 'rgba(255,255,255,0.015)';
   for (let y = 0; y < canvas.height; y += 3) ctx.fillRect(0, y, canvas.width, 1);
+}
+
+// ── 低血量红色暗角脉冲(HUD 层首绘,提醒危险但不遮挡控件) ──
+function drawLowHpVignette(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, state: CombatState, t: number): void {
+  const ratio = state.playerMaxHp > 0 ? Math.max(0, state.playerHp) / state.playerMaxHp : 1;
+  if (ratio >= 0.3 || ratio <= 0) return; // 仅 0~30% 触发
+  const pulse = 0.5 + 0.5 * Math.sin(t * 4); // 危险时心跳节律
+  const alpha = 0.10 + 0.12 * pulse;
+  const rg = ctx.createRadialGradient(canvas.width / 2, canvas.height / 2, canvas.height * 0.3, canvas.width / 2, canvas.height / 2, canvas.width * 0.65);
+  rg.addColorStop(0, 'rgba(0,0,0,0)');
+  rg.addColorStop(1, `rgba(200,30,30,${alpha})`);
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 }
 
 // ── 敌人 ─────────────────────────────────────────────────
@@ -140,20 +196,19 @@ function drawEnemies(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, s
     const enemySprite = SPRITES['enemy_' + e.id];
     if (!dead) {
       if (enemySprite) {
-        drawSprite(ctx, enemySprite, x, y, 6); // 16×16 → 96×96,几何居中
+        drawSprite(ctx, enemySprite, x, y, 4); // 24×24 → 96×96,几何居中
       } else {
         // fallback:未知敌人沿用 emoji 立绘
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#c9a';
-        ctx.font = '46px "Segoe UI Emoji", monospace';
-        ctx.fillText(enemyGlyph(e.id), x, y + 8);
+        outlinedText(ctx, enemyGlyph(e.id), x, y + 8, {
+          font: '46px "Segoe UI Emoji", monospace', fill: '#c9a', align: 'center', outline: 'rgba(0,0,0,0.5)', outlineWidth: 4,
+        });
       }
     }
 
     // 名字
-    ctx.fillStyle = dead ? '#555' : C.ink;
-    ctx.font = '17px monospace';
-    ctx.fillText(e.name, x, y - h / 2 - 30);
+    outlinedText(ctx, e.name, x, y - h / 2 - 30, {
+      font: '17px monospace', fill: dead ? '#555' : C.ink, align: 'center', outline: OUTLINE,
+    });
 
     // 意图(头顶)
     if (!dead) drawIntent(ctx, e.intent, x, y - h / 2 - 58);
@@ -169,9 +224,9 @@ function drawEnemies(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, s
       ctx.fillStyle = hg;
       roundRect(ctx, barX, barY, Math.max(0, barW * hpRatio), 12, 6); ctx.fill();
     }
-    ctx.fillStyle = '#fff';
-    ctx.font = '12px monospace';
-    ctx.fillText(`${Math.max(0, e.hp)} / ${e.maxHp}`, x, barY + 30);
+    outlinedText(ctx, `${Math.max(0, e.hp)} / ${e.maxHp}`, x, barY + 30, {
+      font: '12px monospace', fill: '#fff', align: 'center', outline: OUTLINE, outlineWidth: 3,
+    });
 
     // 护盾 / 蓄力 角标
     if (e.block > 0) drawBadge(ctx, x - w / 2 + 16, y - h / 2 + 16, '🛡', e.block, C.shield);
@@ -192,21 +247,22 @@ function enemyGlyph(id: string): string {
 }
 
 function drawBadge(ctx: CanvasRenderingContext2D, x: number, y: number, icon: string, n: number, color: string): void {
-  ctx.textAlign = 'center';
-  ctx.fillStyle = color;
-  ctx.font = '16px "Segoe UI Emoji", monospace';
-  ctx.fillText(icon, x, y);
-  ctx.fillStyle = '#fff';
-  ctx.font = 'bold 13px monospace';
-  ctx.fillText(String(n), x + 16, y);
-  ctx.textAlign = 'left';
+  outlinedText(ctx, icon, x, y, {
+    font: '16px "Segoe UI Emoji", monospace', fill: color, align: 'center', outline: 'rgba(0,0,0,0.6)', outlineWidth: 3,
+  });
+  outlinedText(ctx, String(n), x + 16, y, {
+    font: 'bold 13px monospace', fill: '#fff', align: 'center', outline: OUTLINE,
+  });
 }
 
+/** 意图徽章:颜色 + 像素 sprite/emoji 图标 + 方向箭头冗余编码(攻击 ▲ / 防御 ▼)。 */
 function drawIntent(ctx: CanvasRenderingContext2D, intent: Intent, x: number, y: number): void {
   let icon = '·', color = C.dim, label = '';
+  // 方向箭头:攻击上指(袭来)、防御下指(收敛);蓄力/沉睡无箭头。冗余编码破除「仅靠颜色」。
+  let arrow = '';
   switch (intent.type) {
-    case IntentType.Attack: icon = '⚔'; color = '#ff6b6b'; label = String(intent.amount); break;
-    case IntentType.Defend: icon = '🛡'; color = '#6bb6ff'; label = String(intent.amount); break;
+    case IntentType.Attack: icon = '⚔'; color = '#ff6b6b'; label = String(intent.amount); arrow = '▲'; break;
+    case IntentType.Defend: icon = '🛡'; color = '#6bb6ff'; label = String(intent.amount); arrow = '▼'; break;
     case IntentType.Charge: icon = '⚡'; color = '#ffd24a'; label = String(intent.amount); break;
     case IntentType.Sleep: icon = '💤'; color = '#888'; break;
   }
@@ -215,26 +271,27 @@ function drawIntent(ctx: CanvasRenderingContext2D, intent: Intent, x: number, y:
   ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = color; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(x, y, 22, 0, Math.PI * 2); ctx.stroke();
-  // 中央图标:优先像素 sprite(12×12 → 24×24,几何居中),fallback 沿用 emoji
+  // 中央图标:优先像素 sprite(12×12 → 24×24),fallback emoji
   const intentSprite = SPRITES['intent_' + intent.type];
   if (intentSprite) {
     drawSprite(ctx, intentSprite, x, y, 2);
   } else {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = color;
-    ctx.font = '22px "Segoe UI Emoji", monospace';
-    ctx.fillText(icon, x, y + 7);
+    outlinedText(ctx, icon, x, y + 7, {
+      font: '22px "Segoe UI Emoji", monospace', fill: color, align: 'center', outline: 'rgba(0,0,0,0.5)', outlineWidth: 3,
+    });
   }
   if (label) {
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 14px monospace';
-    ctx.fillText(label, x, y + 26);
+    // 箭头 + 数值(形状 + 颜色双重编码)
+    const text = arrow ? `${arrow} ${label}` : label;
+    outlinedText(ctx, text, x, y + 26, {
+      font: 'bold 14px monospace', fill: '#fff', align: 'center', outline: OUTLINE,
+    });
   }
   ctx.textAlign = 'left';
 }
 
 // ── 玩家面板:能量球 + 血条 + 护盾 + 牌堆 ──────────────────
-function drawPlayerPanel(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, state: CombatState): void {
+function drawPlayerPanel(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, state: CombatState, t: number): void {
   const cy = canvas.height - 100;
   // 能量球(快门):左下圆
   const ex = 80, ey = cy + 18, er = 46;
@@ -244,34 +301,40 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElemen
   ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = '#ffd98a'; ctx.lineWidth = 3;
   ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = '#1a1208';
-  ctx.font = 'bold 34px monospace'; ctx.textAlign = 'center';
-  ctx.fillText(String(state.shutter), ex, ey + 12);
-  ctx.font = '11px monospace'; ctx.fillStyle = '#1a1208';
-  ctx.fillText(`/ ${state.maxShutter}`, ex, ey + 30);
+  outlinedText(ctx, String(state.shutter), ex, ey + 12, {
+    font: 'bold 34px monospace', fill: '#1a1208', align: 'center', shadow: 'rgba(0,0,0,0.25)',
+  });
+  outlinedText(ctx, `/ ${state.maxShutter}`, ex, ey + 30, {
+    font: '11px monospace', fill: '#1a1208', align: 'center',
+  });
 
-  // 血条(能量球右侧)
+  // 血条(能量球右侧);低血量边框红脉冲
   const bx = 150, by = cy - 6, bw = 170, bh = 22;
+  const hpRatio = Math.max(0, state.playerHp) / state.playerMaxHp;
+  const lowHp = hpRatio < 0.3 && hpRatio > 0;
+  const pulse = lowHp ? (0.5 + 0.5 * Math.sin(t * 6)) : 0;
   ctx.fillStyle = C.bloodDark;
   roundRect(ctx, bx, by, bw, bh, 8); ctx.fill();
-  const hpRatio = Math.max(0, state.playerHp) / state.playerMaxHp;
   const hg = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-  hg.addColorStop(0, '#ff6a5a'); hg.addColorStop(1, C.blood);
+  hg.addColorStop(0, lowHp ? '#ff3a2a' : '#ff6a5a'); hg.addColorStop(1, C.blood);
   ctx.fillStyle = hg;
   roundRect(ctx, bx, by, Math.max(0, bw * hpRatio), bh, 8); ctx.fill();
-  ctx.strokeStyle = '#5a2020'; ctx.lineWidth = 2;
+  ctx.strokeStyle = lowHp ? `rgba(255,60,60,${0.5 + 0.5 * pulse})` : '#5a2020';
+  ctx.lineWidth = lowHp ? 3 : 2;
   roundRect(ctx, bx, by, bw, bh, 8); ctx.stroke();
-  ctx.fillStyle = '#fff'; ctx.font = 'bold 14px monospace'; ctx.textAlign = 'center';
-  ctx.fillText(`HP ${Math.max(0, state.playerHp)} / ${state.playerMaxHp}`, bx + bw / 2, by + 16);
+  outlinedText(ctx, `HP ${Math.max(0, state.playerHp)} / ${state.playerMaxHp}`, bx + bw / 2, by + 16, {
+    font: 'bold 14px monospace', fill: '#fff', align: 'center', outline: OUTLINE,
+  });
 
   // 护盾
-  ctx.textAlign = 'left';
   if (state.playerBlock > 0) {
-    ctx.fillStyle = C.shield; ctx.font = 'bold 18px "Segoe UI Emoji", monospace';
-    ctx.fillText(`🛡 ${state.playerBlock}`, bx, by + 44);
+    outlinedText(ctx, `🛡 ${state.playerBlock}`, bx, by + 44, {
+      font: 'bold 18px "Segoe UI Emoji", monospace', fill: C.shield, outline: OUTLINE,
+    });
   }
-  ctx.fillStyle = C.dim; ctx.font = '13px monospace';
-  ctx.fillText(`回合 ${state.turn}`, bx + 110, by + 44);
+  outlinedText(ctx, `回合 ${state.turn}`, bx + 110, by + 44, {
+    font: '13px monospace', fill: C.dim, outline: 'rgba(0,0,0,0.6)',
+  });
 
   // 牌堆(抽 / 弃)
   drawPile(ctx, bx, by + 64, '📥', state.drawPile.length, '#9cf');
@@ -279,11 +342,12 @@ function drawPlayerPanel(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElemen
 }
 
 function drawPile(ctx: CanvasRenderingContext2D, x: number, y: number, icon: string, n: number, color: string): void {
-  ctx.textAlign = 'left';
-  ctx.fillStyle = color; ctx.font = '18px "Segoe UI Emoji", monospace';
-  ctx.fillText(icon, x, y);
-  ctx.fillStyle = C.ink; ctx.font = 'bold 15px monospace';
-  ctx.fillText(String(n), x + 26, y);
+  outlinedText(ctx, icon, x, y, {
+    font: '18px "Segoe UI Emoji", monospace', fill: color, outline: 'rgba(0,0,0,0.6)', outlineWidth: 3,
+  });
+  outlinedText(ctx, String(n), x + 26, y, {
+    font: 'bold 15px monospace', fill: C.ink, outline: OUTLINE,
+  });
 }
 
 // ── 结束回合按钮 ──────────────────────────────────────────
@@ -297,10 +361,9 @@ function drawEndTurnButton(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElem
   roundRect(ctx, b.x, b.y, b.w, b.h, 12); ctx.fill();
   ctx.strokeStyle = active ? '#a8c4ff' : '#444'; ctx.lineWidth = 2;
   roundRect(ctx, b.x, b.y, b.w, b.h, 12); ctx.stroke();
-  ctx.fillStyle = active ? '#fff' : '#666';
-  ctx.font = 'bold 19px monospace'; ctx.textAlign = 'center';
-  ctx.fillText('结束回合 ▶', b.x + b.w / 2, b.y + b.h / 2 + 7);
-  ctx.textAlign = 'left';
+  outlinedText(ctx, '结束回合 ▶', b.x + b.w / 2, b.y + b.h / 2 + 7, {
+    font: 'bold 19px monospace', fill: active ? '#fff' : '#666', align: 'center', outline: OUTLINE,
+  });
 }
 
 // ── 手牌 / 程序化卡牌美术 ─────────────────────────────────
@@ -341,29 +404,27 @@ function drawCard(ctx: CanvasRenderingContext2D, x: number, y: number, card: Car
   ctx.beginPath(); ctx.arc(cx, cy, 16, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = '#1a1208'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(cx, cy, 16, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = '#1a1208'; ctx.font = 'bold 18px monospace'; ctx.textAlign = 'center';
-  ctx.fillText(String(card.cost), cx, cy + 6);
+  outlinedText(ctx, String(card.cost), cx, cy + 6, {
+    font: 'bold 18px monospace', fill: '#1a1208', align: 'center',
+  });
 
-  // 中央类型符号:优先像素 sprite(12×12 → 48×48,几何居中),fallback 沿用 emoji
+  // 中央类型符号:优先像素 sprite(12×12 → 48×48),fallback emoji
   const typeSprite = SPRITES['type_' + card.type];
   if (typeSprite) {
     drawSprite(ctx, typeSprite, x + CARD_W / 2, y + 78, 4);
   } else {
-    ctx.textAlign = 'center';
-    ctx.fillStyle = playable ? accent : '#555';
-    ctx.font = '40px "Segoe UI Emoji", monospace';
-    ctx.fillText(typeGlyph(card.type), x + CARD_W / 2 + 16, y + 78);
+    outlinedText(ctx, typeGlyph(card.type), x + CARD_W / 2 + 16, y + 78, {
+      font: '40px "Segoe UI Emoji", monospace', fill: playable ? accent : '#555', align: 'center', outline: 'rgba(0,0,0,0.5)', outlineWidth: 3,
+    });
   }
 
   // 卡名
-  ctx.fillStyle = playable ? C.ink : '#777';
-  ctx.font = 'bold 15px monospace'; ctx.textAlign = 'left';
-  ctx.fillText(card.name, x + 44, y + 30);
+  outlinedText(ctx, card.name, x + 44, y + 30, {
+    font: 'bold 15px monospace', fill: playable ? C.ink : '#777', outline: 'rgba(0,0,0,0.7)',
+  });
 
-  // 描述
-  ctx.fillStyle = playable ? '#b8bdc8' : '#555';
-  ctx.font = '12px monospace';
-  wrapText(ctx, card.description, x + 12, y + 116, CARD_W - 24, 16);
+  // 描述(描边换行,保证卡面文字可读)
+  wrapOutlinedText(ctx, card.description, x + 12, y + 116, CARD_W - 24, 16, playable ? '#b8bdc8' : '#555');
 
   // 照片牌 EV(曝光值)可视化:一排小圆点 + 文字
   if (card.type === CardType.Photo) {
@@ -374,7 +435,6 @@ function drawCard(ctx: CanvasRenderingContext2D, x: number, y: number, card: Car
     const dotsW = max > 1 ? (max - 1) * dotGap : 0;
     const dotsX = x + CARD_W / 2 - dotsW / 2;
     const dotsY = y + CARD_H - 30;
-    // 过曝 → 暗红/灰;有 EV → 琥珀;满 → 青
     const over = ev <= 0;
     for (let k = 0; k < max; k++) {
       const dx = dotsX + k * dotGap;
@@ -388,12 +448,11 @@ function drawCard(ctx: CanvasRenderingContext2D, x: number, y: number, card: Car
       }
       ctx.beginPath(); ctx.arc(dx, dotsY, dotR, 0, Math.PI * 2); ctx.fill();
     }
-    // 文字标注
-    ctx.textAlign = 'center';
-    ctx.fillStyle = over ? '#7a3a3a' : (ev < max ? '#e6a23c' : '#4ab8ff');
-    ctx.font = 'bold 11px monospace';
-    ctx.fillText(over ? '过曝' : `EV ${ev}/${max}`, x + CARD_W / 2, dotsY + 18);
-    ctx.textAlign = 'left';
+    outlinedText(ctx, over ? '过曝' : `EV ${ev}/${max}`, x + CARD_W / 2, dotsY + 18, {
+      font: 'bold 11px monospace',
+      fill: over ? '#7a3a3a' : (ev < max ? '#e6a23c' : '#4ab8ff'),
+      align: 'center', outline: 'rgba(0,0,0,0.6)',
+    });
   }
 }
 
@@ -415,42 +474,22 @@ function colorByType(t: CardType): string {
   }
 }
 
-// ── 胜负遮罩已移除:战斗胜负由顶层 FSM 经 finishCombat → screens.drawRunEnd 统一处理(render 在 Victory/Defeat 后不再被调用) ──
+// ── 胜负遮罩已移除:战斗胜负由顶层 FSM 经 finishCombat → screens.drawRunEnd 统一处理 ──
 
-// ── 几何工具 ─────────────────────────────────────────────
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
-
-function roundRectTop(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  const rr = Math.min(r, w / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.lineTo(x + w, y + h);
-  ctx.lineTo(x, y + h);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-  ctx.fill();
-}
-
-function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lh: number): void {
+// ── 文本工具 ─────────────────────────────────────────────
+/** 描边换行文本(逐字宽度断行),替代裸 wrapText 以保证描述可读。 */
+function wrapOutlinedText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lh: number, fill: string): void {
   let line = '';
+  let yy = y;
+  ctx.font = '12px monospace';
   for (const ch of text) {
     if (ctx.measureText(line + ch).width > maxW && line) {
-      ctx.fillText(line, x, y);
-      y += lh;
+      outlinedText(ctx, line, x, yy, { font: '12px monospace', fill, outline: 'rgba(0,0,0,0.6)', outlineWidth: 2 });
+      yy += lh;
       line = ch;
     } else {
       line += ch;
     }
   }
-  ctx.fillText(line, x, y);
+  outlinedText(ctx, line, x, yy, { font: '12px monospace', fill, outline: 'rgba(0,0,0,0.6)', outlineWidth: 2 });
 }
