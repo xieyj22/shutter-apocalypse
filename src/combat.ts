@@ -78,26 +78,32 @@ export function playCard(
   if (isOverexposed(card)) return { ok: false, reason: 'overexposed' };
   if (state.shutter < card.cost) return { ok: false, reason: 'not enough shutter' };
 
-  // 目标校验在花快门之前:无效目标(越界/已死)不应静默扣费并让牌进弃牌堆。
-  const needsTarget = card.effects.some(e => e.type === EffectType.Damage) && card.targetType === TargetType.Enemy;
-  if (needsTarget) {
+  // 目标校验(花快门前):仅「单体伤害牌」需要选中活敌;AllEnemies/Self/非伤害不校验
+  const singleTargetDamage = card.effects.some(e => e.type === EffectType.Damage) && card.targetType === TargetType.Enemy;
+  if (singleTargetDamage) {
     const enemy = state.enemies[targetEnemyIndex];
     if (!enemy || enemy.hp <= 0) return { ok: false, reason: 'invalid target' };
   }
 
   state.shutter -= card.cost;
 
+  const applyToEach = (fn: (enemy: EnemyState) => void) => {
+    if (card.targetType === TargetType.AllEnemies) {
+      for (const e of state.enemies) if (e.hp > 0) fn(e);
+    } else {
+      const e = state.enemies[targetEnemyIndex];
+      if (e && e.hp > 0) fn(e);
+    }
+  };
+
   for (const effect of card.effects) {
     switch (effect.type) {
-      case EffectType.Damage: {
-        const enemy = state.enemies[targetEnemyIndex];
-        if (enemy) {
+      case EffectType.Damage:
+        applyToEach((enemy) => {
           const bonus = card.type === CardType.Photo ? state.photoDamageBonus : 0;
-          const dmg = computeOutgoing(state.playerStatus, enemy.status, effect.amount + bonus);
-          applyDamage(enemy, dmg);
-        }
+          applyDamage(enemy, computeOutgoing(state.playerStatus, enemy.status, effect.amount + bonus));
+        });
         break;
-      }
       case EffectType.Block:
         state.playerBlock += effect.amount;
         break;
@@ -106,6 +112,18 @@ export function playCard(
         break;
       case EffectType.GainShutter:
         state.shutter += effect.amount;
+        break;
+      case EffectType.Vulnerable:
+        applyToEach((enemy) => { enemy.status.vulnerable += effect.amount; });
+        break;
+      case EffectType.Weak:
+        applyToEach((enemy) => { enemy.status.weak += effect.amount; });
+        break;
+      case EffectType.Burn:
+        applyToEach((enemy) => { enemy.status.burn += effect.amount; });
+        break;
+      case EffectType.Strength:
+        state.playerStatus.strength += effect.amount;
         break;
     }
   }

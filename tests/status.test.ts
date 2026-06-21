@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { emptyStatus, type Statuses } from '../src/cards/types';
 import { loadRun } from '../src/save';
-import { computeOutgoing } from '../src/combat';
+import { computeOutgoing, playCard, startCombat } from '../src/combat';
+import { CombatPhase } from '../src/state';
+import type { Card } from '../src/cards/types';
+import { CardType, EffectType, Rarity, TargetType } from '../src/cards/types';
+import { makeTarget } from '../src/enemies/types';
 
 describe('emptyStatus', () => {
   it('四项全 0', () => {
@@ -45,5 +49,63 @@ describe('computeOutgoing 伤害公式', () => {
   });
   it('下限 0', () => {
     expect(computeOutgoing({ ...base, weak: 1 }, base, 1)).toBe(0); // floor(0.75)=0
+  });
+});
+
+function setupTwoEnemies() {
+  const e1 = makeTarget(); e1.id = 'e1'; e1.name = 'A';
+  const e2 = makeTarget(); e2.id = 'e2'; e2.name = 'B';
+  const st = startCombat([], [e1, e2], { maxShutter: 9, startDraw: 0 });
+  return st;
+}
+const card = (overrides: Partial<Card>): Card => ({
+  id: 'c', name: 'c', description: '', cost: 0, type: CardType.Skill,
+  effects: [], targetType: TargetType.Enemy, rarity: Rarity.Common, ...overrides,
+});
+
+describe('playCard 新效果 + 目标规则', () => {
+  it('Vulnerable 施加到选中敌人', () => {
+    const st = setupTwoEnemies();
+    st.hand.push(card({ effects: [{ type: EffectType.Vulnerable, amount: 2 }] }));
+    playCard(st, 0, 1); // target index 1
+    expect(st.enemies[0].status.vulnerable).toBe(0);
+    expect(st.enemies[1].status.vulnerable).toBe(2);
+  });
+  it('AllEnemies:Vulnerable+Weak 施加全体', () => {
+    const st = setupTwoEnemies();
+    st.hand.push(card({ targetType: TargetType.AllEnemies, effects: [
+      { type: EffectType.Vulnerable, amount: 2 }, { type: EffectType.Weak, amount: 1 },
+    ] }));
+    playCard(st, 0, 0);
+    expect(st.enemies.every(e => e.status.vulnerable === 2 && e.status.weak === 1)).toBe(true);
+  });
+  it('Strength 作用于玩家(无视 targetType)', () => {
+    const st = setupTwoEnemies();
+    st.hand.push(card({ targetType: TargetType.AllEnemies, effects: [{ type: EffectType.Strength, amount: 1 }] }));
+    playCard(st, 0, 0);
+    expect(st.playerStatus.strength).toBe(1);
+  });
+  it('Burn 施加到选中敌人', () => {
+    const st = setupTwoEnemies();
+    st.hand.push(card({ effects: [{ type: EffectType.Burn, amount: 3 }] }));
+    playCard(st, 0, 0);
+    expect(st.enemies[0].status.burn).toBe(3);
+  });
+  it('多段伤害(3×Damage)每段吃力量+易伤', () => {
+    const st = setupTwoEnemies();
+    st.playerStatus.strength = 2;
+    st.enemies[0].status.vulnerable = 1; // ×1.5
+    st.hand.push(card({ type: CardType.Attack, effects: [
+      { type: EffectType.Damage, amount: 3 }, { type: EffectType.Damage, amount: 3 }, { type: EffectType.Damage, amount: 3 },
+    ] }));
+    const hpBefore = st.enemies[0].hp;
+    playCard(st, 0, 0);
+    // 每段 = floor((3+2)*1.5)=7 → 共 21
+    expect(hpBefore - st.enemies[0].hp).toBe(21);
+  });
+  it('AllEnemies 多目标校验仍需活敌(不强制 target 校验失败)', () => {
+    const st = setupTwoEnemies();
+    st.hand.push(card({ type: CardType.Skill, targetType: TargetType.AllEnemies, effects: [{ type: EffectType.Vulnerable, amount: 1 }] }));
+    expect(playCard(st, 0, 0).ok).toBe(true);
   });
 });
