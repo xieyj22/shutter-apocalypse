@@ -2,7 +2,7 @@ import { CombatPhase } from './state';
 import { playCard, endTurn } from './combat';
 import { EffectType } from './cards/types';
 import { RunPhase, newRun, type RunState } from './run';
-import { enterNode, finishCombat, captureChoice, skipCapture, campfireDevelop, campfireRest } from './nodes';
+import { enterNode, finishCombat, captureChoice, skipCapture, campfireDevelop, campfireRest, takeCardReward, skipCardReward } from './nodes';
 import { ALL_RELICS } from './relics';
 import { reachableFrom } from './map';
 import {
@@ -23,7 +23,7 @@ import {
   drawEvent, hitTestEvent, drawRunEnd, SHOP_RELIC_COST,
   drawPrologueOverlay, hitTestPrologueButton, drawBossIntroBanner,
   drawSettings, hitTestSettings, settingsLayout, volumeFromX,
-  settingsFocusRects, mapNodeRect, rewardFocusRect, rewardSkipRect,
+  settingsFocusRects, mapNodeRect, rewardFocusRect, rewardSkipRect, rewardCardChoiceRect, rewardSkipCardRect,
   campfireButtonRect, shopButtonRect, eventButtonRect, prologueButtonRect,
 } from './screens';
 
@@ -195,10 +195,16 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
         return buildFocus(raw);
       }
       case RunPhase.Reward: {
-        const n = run.lastEnemies?.length ?? 0;
         const raw: RawFocus[] = [];
-        for (let i = 0; i < n; i++) raw.push({ id: `capture:${i}`, ...rewardFocusRect(canvas, i, n) });
-        raw.push({ id: 'skip', ...rewardSkipRect(canvas) });
+        if (!run.cardRewardTaken) {
+          const choices = run.lastCardReward ?? [];
+          for (let i = 0; i < choices.length; i++) raw.push({ id: `card:${i}`, ...rewardCardChoiceRect(canvas, i, choices.length) });
+          raw.push({ id: 'skipCard', ...rewardSkipCardRect(canvas) });
+        } else {
+          const n = run.lastEnemies?.length ?? 0;
+          for (let i = 0; i < n; i++) raw.push({ id: `capture:${i}`, ...rewardFocusRect(canvas, i, n) });
+          raw.push({ id: 'skip', ...rewardSkipRect(canvas) });
+        }
         return buildFocus(raw);
       }
       case RunPhase.Campfire:
@@ -281,9 +287,10 @@ export function startGame(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasEleme
       case RunPhase.Reward: {
         const h = hitTestReward(canvas, run, mx, my);
         if (!h) break;
-        if (h.kind === 'capture') { captureChoice(run, h.index); audio.playSfx('capture'); }
-        else skipCapture(run);
-        commit();
+        if (h.kind === 'card') { takeCardReward(run, h.index); audio.playSfx('click'); commit(); }
+        else if (h.kind === 'skipCard') { skipCardReward(run); audio.playSfx('click'); commit(); }
+        else if (h.kind === 'capture') { captureChoice(run, h.index); audio.playSfx('capture'); commit(); }
+        else { skipCapture(run); commit(); }
         break;
       }
       case RunPhase.Campfire: {

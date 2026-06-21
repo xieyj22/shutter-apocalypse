@@ -6,11 +6,11 @@ import { restartButton } from './render';
 import { captureCard, CAPTUREABLE_IDS } from './capture';
 import { isDevelopable } from './exposure';
 import { drawSprite, SPRITES } from './sprites';
-import { CardType, EffectType } from './cards/types';
+import { CardType, EffectType, Rarity, type Card } from './cards/types';
 import { PROLOGUE, BOSS_INTRO, VICTORY_EPILOGUE, DEFEAT_EPILOGUE } from './story';
 import type { AudioSettings } from './audio';
 import type { DisplaySettings } from './display';
-import { roundRect, outlinedText } from './ui';
+import { roundRect, roundRectTop, outlinedText } from './ui';
 
 // ── 调色板(对齐 render.ts 末世暗调 + 琥珀/青高光) ──
 const C = {
@@ -346,12 +346,36 @@ export function hitTestMap(run: RunState, canvas: HTMLCanvasElement, mx: number,
   return null;
 }
 
-// ── 奖励(拍摄捕获) ──
-export type RewardHit = { kind: 'capture'; index: number } | { kind: 'skip' };
+// ── 奖励(选牌步 + 拍摄捕获) ──
+export type RewardHit =
+  | { kind: 'card'; index: number }
+  | { kind: 'skipCard' }
+  | { kind: 'capture'; index: number }
+  | { kind: 'skip' };
 
 const REWARD_CARD_W = 150;
 const REWARD_CARD_H = 180;
 const REWARD_GAP = 40;
+
+// 选牌步几何(紧凑三选一卡面 + 跳过牌按钮)
+const CHOICE_W = 150;
+const CHOICE_H = 180;
+const CHOICE_GAP = 36;
+const CHOICE_Y = 150;
+const SKIP_CARD_W = 180;
+const SKIP_CARD_H = 40;
+
+/** 选牌步第 i 张奖励牌包围盒(共 n 张,横向居中)。 */
+export function rewardCardChoiceRect(canvas: HTMLCanvasElement, i: number, n: number): { x: number; y: number; w: number; h: number } {
+  const totalW = n * CHOICE_W + (n - 1) * CHOICE_GAP;
+  const startX = canvas.width / 2 - totalW / 2;
+  return { x: startX + i * (CHOICE_W + CHOICE_GAP), y: CHOICE_Y, w: CHOICE_W, h: CHOICE_H };
+}
+
+/** 跳过牌按钮包围盒(焦点环 / 命中共用)。 */
+export function rewardSkipCardRect(canvas: HTMLCanvasElement): { x: number; y: number; w: number; h: number } {
+  return { x: canvas.width / 2 - SKIP_CARD_W / 2, y: CHOICE_Y + CHOICE_H + 18, w: SKIP_CARD_W, h: SKIP_CARD_H };
+}
 
 function rewardCardRect(canvas: HTMLCanvasElement, i: number, n: number): { x: number; y: number; w: number; h: number } {
   const totalW = n * REWARD_CARD_W + (n - 1) * REWARD_GAP;
@@ -376,10 +400,58 @@ export function drawReward(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElem
   outlinedText(ctx, '残影定格', canvas.width / 2, 50, {
     font: 'bold 28px monospace', fill: C.ink, align: 'center', outline: OUTLINE,
   });
-  outlinedText(ctx, '拍摄一个敌人,把它的能力定格为照片牌', canvas.width / 2, 78, {
+  outlinedText(ctx, '选择一张牌加入,或跳过', canvas.width / 2, 78, {
     font: '14px monospace', fill: C.dim, align: 'center', outline: OUTLINE,
   });
   drawHUD(ctx, canvas, run, 100);
+
+  // 选牌步(未选牌且有牌可选)
+  const choices = (run.lastCardReward ?? []) as Card[];
+  if (!run.cardRewardTaken && choices.length > 0) {
+    const accentOf = (r: Rarity) => r === Rarity.Rare ? C.elite : C.amber;
+    choices.forEach((c, i) => {
+      const r = rewardCardChoiceRect(canvas, i, choices.length);
+      const g = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h);
+      g.addColorStop(0, '#241c30'); g.addColorStop(1, '#13101c');
+      ctx.fillStyle = g; roundRect(ctx, r.x, r.y, r.w, r.h, 12); ctx.fill();
+      ctx.fillStyle = accentOf(c.rarity); roundRectTop(ctx, r.x, r.y, r.w, 8, 12);
+      ctx.strokeStyle = accentOf(c.rarity); ctx.lineWidth = 2; roundRect(ctx, r.x, r.y, r.w, r.h, 12); ctx.stroke();
+      outlinedText(ctx, String(c.cost), r.x + 22, r.y + 30, { font: 'bold 18px monospace', fill: '#1a1208', align: 'center' });
+      outlinedText(ctx, c.name, r.x + r.w / 2, r.y + 70, { font: 'bold 15px monospace', fill: C.ink, align: 'center', outline: OUTLINE });
+      // 描述(简短换行)
+      ctx.font = '12px monospace'; ctx.textAlign = 'left';
+      let line = '', yy = r.y + 100;
+      for (const ch of c.description) {
+        if (ctx.measureText(line + ch).width > r.w - 24 && line) {
+          outlinedText(ctx, line, r.x + 12, yy, { font: '12px monospace', fill: '#b8bdc8', outline: 'rgba(0,0,0,0.6)', outlineWidth: 2 });
+          yy += 16; line = ch;
+        } else {
+          line += ch;
+        }
+      }
+      outlinedText(ctx, line, r.x + 12, yy, { font: '12px monospace', fill: '#b8bdc8', outline: 'rgba(0,0,0,0.6)', outlineWidth: 2 });
+      outlinedText(ctx, c.rarity === Rarity.Rare ? '稀有' : '普通', r.x + r.w / 2, r.y + r.h - 12, { font: 'bold 11px monospace', fill: accentOf(c.rarity), align: 'center', outline: OUTLINE });
+    });
+    // 跳过牌按钮
+    const sb = rewardSkipCardRect(canvas);
+    btn(ctx, sb.x, sb.y, sb.w, sb.h, '跳过牌 ▶', true, '#4a4a8a');
+  } else {
+    outlinedText(ctx, run.cardRewardTaken ? '已选牌 · 拍摄或继续' : '无可选牌', canvas.width / 2, CHOICE_Y + 20, {
+      font: '15px monospace', fill: C.dim, align: 'center', outline: OUTLINE,
+    });
+  }
+
+  // 拍摄步(仅选牌完成后显示,避免一屏过载)
+  if (run.cardRewardTaken) {
+    drawRewardCaptureStep(ctx, canvas, run);
+  }
+}
+
+/** 拍摄步(原 drawReward 中的 capture 卡绘制,行为不变,抽为独立函数)。 */
+function drawRewardCaptureStep(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, run: RunState): void {
+  outlinedText(ctx, '拍摄一个敌人,把它的能力定格为照片牌', canvas.width / 2, 78, {
+    font: '14px monospace', fill: C.dim, align: 'center', outline: OUTLINE,
+  });
 
   const enemies = run.lastEnemies ?? [];
   if (enemies.length === 0) {
@@ -458,6 +530,18 @@ export function drawReward(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElem
 }
 
 export function hitTestReward(canvas: HTMLCanvasElement, run: RunState, mx: number, my: number): RewardHit | null {
+  // 选牌步:仅响应 3 张奖励牌 + 跳过牌按钮
+  if (!run.cardRewardTaken) {
+    const choices = run.lastCardReward ?? [];
+    for (let i = 0; i < choices.length; i++) {
+      const r = rewardCardChoiceRect(canvas, i, choices.length);
+      if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) return { kind: 'card', index: i };
+    }
+    const sb = rewardSkipCardRect(canvas);
+    if (mx >= sb.x && mx <= sb.x + sb.w && my >= sb.y && my <= sb.y + sb.h) return { kind: 'skipCard' };
+    return null; // 选牌步未完成时不响应拍摄区
+  }
+  // 拍摄步(沿用原逻辑)
   const enemies = run.lastEnemies ?? [];
   for (let i = 0; i < enemies.length; i++) {
     const r = rewardCardRect(canvas, i, enemies.length);
