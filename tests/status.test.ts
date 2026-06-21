@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { emptyStatus, type Statuses } from '../src/cards/types';
 import { loadRun } from '../src/save';
+import { computeOutgoing } from '../src/combat';
 
 describe('emptyStatus', () => {
   it('四项全 0', () => {
@@ -19,5 +20,30 @@ describe('旧存档兼容', () => {
     expect(run).toBeTruthy();
     expect(run!.combat!.playerStatus).toEqual({ vulnerable:0, weak:0, strength:0, burn:0 });
     expect(run!.combat!.enemies[0].status).toEqual({ vulnerable:0, weak:0, strength:0, burn:0 });
+  });
+});
+
+describe('computeOutgoing 伤害公式', () => {
+  const base = { vulnerable: 0, weak: 0, strength: 0, burn: 0 };
+  it('无状态 → 原值', () => {
+    expect(computeOutgoing(base, base, 10)).toBe(10);
+  });
+  it('攻击方力量 +3', () => {
+    expect(computeOutgoing({ ...base, strength: 3 }, base, 10)).toBe(13);
+  });
+  it('攻击方虚弱 ×0.75(向下取整)', () => {
+    expect(computeOutgoing({ ...base, weak: 1 }, base, 10)).toBe(7); // floor(7.5)=7
+    expect(computeOutgoing({ ...base, weak: 1 }, base, 9)).toBe(6);  // floor(6.75)=6
+  });
+  it('防守方易伤 ×1.5(向下取整)', () => {
+    expect(computeOutgoing(base, { ...base, vulnerable: 1 }, 10)).toBe(15);
+    expect(computeOutgoing(base, { ...base, vulnerable: 1 }, 9)).toBe(13); // floor(13.5)
+  });
+  it('力量 + 虚弱 + 易伤 叠加(按序:力量→虚弱→易伤)', () => {
+    // (10+2)=12 → floor(12*0.75)=9 → floor(9*1.5)=13
+    expect(computeOutgoing({ ...base, strength: 2, weak: 1 }, { ...base, vulnerable: 1 }, 10)).toBe(13);
+  });
+  it('下限 0', () => {
+    expect(computeOutgoing({ ...base, weak: 1 }, base, 1)).toBe(0); // floor(0.75)=0
   });
 });

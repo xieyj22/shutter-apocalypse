@@ -1,4 +1,4 @@
-import { Card, CardType, EffectType, TargetType, emptyStatus } from './cards/types';
+import { Card, CardType, EffectType, TargetType, emptyStatus, type Statuses } from './cards/types';
 import { applyDamage } from './cards/effects';
 import { EnemyState } from './enemies/types';
 import { IntentType, intentForTurn } from './enemies/intent';
@@ -8,6 +8,21 @@ import { CombatPhase, CombatState, drawCards, shuffle } from './state';
 export interface PlayResult {
   ok: boolean;
   reason?: string;
+}
+
+/**
+ * 统一伤害计算(玩家打怪 / 怪打玩家共用)。
+ * 顺序:基础 + 攻击方力量 → 攻击方虚弱 ×0.75(向下取整)→ 防守方易伤 ×1.5(向下取整)→ 下限 0。
+ */
+export function computeOutgoing(
+  attacker: Statuses,
+  defender: Statuses,
+  base: number,
+): number {
+  let dmg = base + (attacker.strength ?? 0);
+  if ((attacker.weak ?? 0) > 0) dmg = Math.floor(dmg * 0.75);
+  if ((defender.vulnerable ?? 0) > 0) dmg = Math.floor(dmg * 1.5);
+  return Math.max(0, dmg);
 }
 
 /** startCombat 可选配置(Task B:让遗物加成在战斗里生效)。 */
@@ -78,7 +93,8 @@ export function playCard(
         const enemy = state.enemies[targetEnemyIndex];
         if (enemy) {
           const bonus = card.type === CardType.Photo ? state.photoDamageBonus : 0;
-          applyDamage(enemy, effect.amount + bonus);
+          const dmg = computeOutgoing(state.playerStatus, enemy.status, effect.amount + bonus);
+          applyDamage(enemy, dmg);
         }
         break;
       }
@@ -147,8 +163,9 @@ function executeIntent(state: CombatState, enemy: EnemyState): void {
   const { type, amount } = enemy.intent;
   switch (type) {
     case IntentType.Attack: {
-      const damage = amount + enemy.charge;
+      const raw = amount + enemy.charge;
       enemy.charge = 0;
+      const damage = computeOutgoing(enemy.status, state.playerStatus, raw);
       const absorbed = Math.min(state.playerBlock, damage);
       state.playerBlock -= absorbed;
       state.playerHp -= damage - absorbed;
